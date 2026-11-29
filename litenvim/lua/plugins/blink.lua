@@ -82,7 +82,7 @@ cmp.setup({
 						width = { max = label_max_width },
 						text = label_text,
 						highlight = function(ctx)
-							if ctx.source_id == "hledger_accounts" then
+							if ctx.source_id == "hledger_accounts" and not ctx.item.data.hledger_tag then
 								local group = ctx.item.data.hledger_component and "HledgerCmpComponent" or "HledgerCmpAccount"
 								return { { 0, #ctx.label, group = group, priority = 20000 } }
 							end
@@ -101,7 +101,7 @@ cmp.setup({
 		transform_items = function(ctx, items)
 			if vim.bo[ctx.bufnr].filetype == "ledger" then
 				local hledger = require("completion.hledger")
-				if hledger.in_account(ctx) or hledger.in_payee(ctx) then
+				if hledger.in_account(ctx) or hledger.in_payee(ctx) or hledger.in_tag(ctx) then
 					return vim.tbl_filter(function(item)
 						return item.source_id == "hledger_accounts"
 					end, items)

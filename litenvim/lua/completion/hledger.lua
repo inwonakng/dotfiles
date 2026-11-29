@@ -114,6 +114,82 @@ local function parse_payees(text)
 	return payees
 end
 
+-- Tags live in `;` comments as comma-separated `name:value` pairs; any text
+-- before the last word of a segment is free-form comment text.
+local function comment_tags(comment)
+	local tags = {}
+	for segment in (comment .. ","):gmatch("([^,]*),") do
+		local name, value = segment:match("^.-([^%s:]+):(.*)$")
+		if name then
+			table.insert(tags, { name = name, value = vim.trim(value) })
+		end
+	end
+	return tags
+end
+
+local function collect_tags(text, tags, state)
+	local in_comment_block = false
+	for line in (text or ""):gmatch("[^\n]+") do
+		if in_comment_block then
+			in_comment_block = not line:match("^end%s+comment")
+		elseif line:match("^comment%s*$") then
+			in_comment_block = true
+		elseif not line:match("^[;#*%%]") then
+			local semicolon = line:find(";", 1, true)
+			for _, tag in ipairs(semicolon and comment_tags(line:sub(semicolon + 1)) or {}) do
+				state.order = state.order + 1
+				local entry = tags[tag.name] or { count = 0, values = {} }
+				tags[tag.name] = entry
+				entry.count = entry.count + 1
+				if tag.value ~= "" then
+					-- Files are read in include order, so a later occurrence is more recent.
+					entry.values[tag.value] = state.order
+				end
+			end
+		end
+	end
+end
+
+local function tag_candidates(tags, accounts, aliases)
+	-- A commented-out posting such as `; AR:Linh:...` parses as a tag named after
+	-- the account root, so those names are not offered.
+	local account_roots = {}
+	for account in pairs(accounts) do
+		account_roots[account:match("^[^:]+")] = true
+	end
+	for name in pairs(aliases) do
+		account_roots[name] = true
+	end
+
+	local names = {}
+	local values = {}
+	for name, entry in pairs(tags) do
+		if not account_roots[name] then
+			table.insert(names, { label = name, count = entry.count })
+		end
+		local list = {}
+		for value, order in pairs(entry.values) do
+			table.insert(list, { label = value, order = order })
+		end
+		table.sort(list, function(a, b)
+			return a.order > b.order
+		end)
+		for rank, candidate in ipairs(list) do
+			candidate.sort_text = ("%06d"):format(rank)
+			candidate.detail = name
+		end
+		values[name] = list
+	end
+	table.sort(names, function(a, b)
+		return a.count ~= b.count and a.count > b.count or a.label < b.label
+	end)
+	for rank, candidate in ipairs(names) do
+		candidate.sort_text = ("%06d"):format(rank)
+		candidate.detail = ("tag (%d)"):format(candidate.count)
+	end
+	return { names = names, values = values }
+end
+
 local function discovered_files(stdout, root_path)
 	local files = {}
 	local seen = {}
@@ -155,9 +231,12 @@ local function build_candidates(root_path, stdout)
 	local aliases = parse_aliases(read_file(root_path))
 	local accounts = {}
 	local payees = {}
+	local tags = {}
+	local tag_state = { order = 0 }
 
 	for _, path in ipairs(discovered_files(stdout, root_path)) do
 		local text = read_file(path)
+		collect_tags(text, tags, tag_state)
 		for account in pairs(parse_accounts(text)) do
 			accounts[account] = true
 		end
@@ -165,6 +244,8 @@ local function build_candidates(root_path, stdout)
 			payees[payee] = true
 		end
 	end
+
+	local tag_list = tag_candidates(tags, accounts, aliases)
 
 	local components = {}
 	for account in pairs(accounts) do
@@ -209,7 +290,7 @@ local function build_candidates(root_path, stdout)
 	table.sort(payee_candidates, function(a, b)
 		return a.sort_text < b.sort_text
 	end)
-	return { accounts = candidates, payees = payee_candidates }
+	return { accounts = candidates, payees = payee_candidates, tags = tag_list }
 end
 
 local function payee_range(ctx)
@@ -245,6 +326,54 @@ local function inside_transaction(bufnr, row)
 		end
 	end
 	return false
+end
+
+local function tag_range(ctx)
+	local line = ctx.line
+	local col = ctx.pos.col
+	local before = line:sub(1, col)
+	local semicolon = before:find(";", 1, true)
+	if not semicolon then
+		return nil
+	end
+	if line:match("^%s") then
+		if not inside_transaction(ctx.bufnr, ctx.pos.row) then
+			return nil
+		end
+	elseif not description_start(line) then
+		return nil
+	end
+
+	local comment = before:sub(semicolon + 1)
+	local segment_offset = comment:match("^.*(),") or 0
+	local segment = comment:sub(segment_offset + 1)
+	-- 0-based column where the current comma-separated segment starts.
+	local segment_col = semicolon + segment_offset
+	local after = line:sub(col + 1)
+
+	local name, value_index = segment:match("^.-([^%s:]+):()")
+	if name then
+		local value_col = segment_col + value_index - 1 + #segment:sub(value_index):match("^%s*")
+		local rest = after:match("^[^,]*"):gsub("%s+$", "")
+		return {
+			tag_name = name,
+			tag_value = {
+				start = { line = ctx.pos.row, character = value_col },
+				["end"] = { line = ctx.pos.row, character = col + #rest },
+			},
+		}
+	end
+
+	local word = segment:match("[^%s]*$")
+	local rest = after:match("^[^%s:,]*")
+	local end_col = col + #rest
+	return {
+		tag = {
+			start = { line = ctx.pos.row, character = col - #word },
+			["end"] = { line = ctx.pos.row, character = end_col },
+		},
+		tag_suffix = line:sub(end_col + 1, end_col + 1) == ":" and "" or ":",
+	}
 end
 
 local function account_range(ctx)
@@ -305,6 +434,10 @@ function M.in_payee(ctx)
 	return payee_range(ctx) ~= nil
 end
 
+function M.in_tag(ctx)
+	return tag_range(ctx) ~= nil
+end
+
 local source = {}
 
 function source.new()
@@ -336,7 +469,34 @@ function source:get_trigger_characters()
 	return { ":" }
 end
 
+function source:complete_tags(candidates, range, callback)
+	local kinds = require("blink.cmp.types").CompletionItemKind
+	local list = range.tag and candidates.tags.names or candidates.tags.values[range.tag_name] or {}
+	local items = {}
+	for _, candidate in ipairs(list) do
+		table.insert(items, {
+			label = candidate.label,
+			kind = range.tag and kinds.Property or kinds.Value,
+			detail = candidate.detail,
+			sortText = candidate.sort_text,
+			data = { hledger_tag = true },
+			textEdit = {
+				newText = candidate.label .. (range.tag_suffix or ""),
+				range = range.tag or range.tag_value,
+			},
+		})
+	end
+	callback({
+		items = items,
+		is_incomplete_forward = false,
+		is_incomplete_backward = false,
+	})
+end
+
 function source:complete(candidates, range, callback)
+	if range.tag or range.tag_value then
+		return self:complete_tags(candidates, range, callback)
+	end
 	local kinds = require("blink.cmp.types").CompletionItemKind
 	local kind = range.payee and kinds.Text or kinds.Field
 	candidates = range.payee and candidates.payees or candidates.accounts
@@ -409,7 +569,8 @@ function source:reload(root_path)
 end
 
 function source:get_completions(ctx, callback)
-	local range = payee_range(ctx) or account_range(ctx)
+	-- Anything after `;` is a comment, so check tags before accounts.
+	local range = tag_range(ctx) or payee_range(ctx) or account_range(ctx)
 	if not range then
 		callback(empty_response())
 		return
