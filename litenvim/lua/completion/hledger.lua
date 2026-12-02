@@ -96,22 +96,17 @@ local function description_start(line)
 	return start_index
 end
 
-local function parse_payees(text)
-	local payees = {}
+local function parse_payees(text, payees, state)
 	for line in (text or ""):gmatch("[^\n]+") do
 		local start_index = description_start(line)
 		if start_index then
-			-- Without a pipe, an older description is not an explicit payee.
-			local payee = line:sub(start_index):match("^([^;|]*)|")
-			if payee then
-				payee = vim.trim(payee)
-				if payee ~= "" then
-					payees[payee] = true
-				end
+			local payee = vim.trim(line:sub(start_index):match("^[^;|]*"))
+			if payee ~= "" then
+				state.order = state.order + 1
+				payees[payee] = state.order
 			end
 		end
 	end
-	return payees
 end
 
 -- Tags live in `;` comments as comma-separated `name:value` pairs; any text
@@ -181,7 +176,10 @@ local function tag_candidates(tags, accounts, aliases)
 		values[name] = list
 	end
 	table.sort(names, function(a, b)
-		return a.count ~= b.count and a.count > b.count or a.label < b.label
+		if a.count ~= b.count then
+			return a.count > b.count
+		end
+		return a.label < b.label
 	end)
 	for rank, candidate in ipairs(names) do
 		candidate.sort_text = ("%06d"):format(rank)
@@ -233,15 +231,14 @@ local function build_candidates(root_path, stdout)
 	local payees = {}
 	local tags = {}
 	local tag_state = { order = 0 }
+	local payee_state = { order = 0 }
 
 	for _, path in ipairs(discovered_files(stdout, root_path)) do
 		local text = read_file(path)
 		collect_tags(text, tags, tag_state)
+		parse_payees(text, payees, payee_state)
 		for account in pairs(parse_accounts(text)) do
 			accounts[account] = true
-		end
-		for payee in pairs(parse_payees(text)) do
-			payees[payee] = true
 		end
 	end
 
@@ -284,13 +281,33 @@ local function build_candidates(root_path, stdout)
 		return a.sort_text < b.sort_text
 	end)
 	local payee_candidates = {}
-	for payee in pairs(payees) do
-		table.insert(payee_candidates, { label = payee, detail = "payee", sort_text = payee })
+	for payee, order in pairs(payees) do
+		table.insert(payee_candidates, { label = payee, detail = "payee", order = order })
 	end
 	table.sort(payee_candidates, function(a, b)
-		return a.sort_text < b.sort_text
+		return a.order > b.order
 	end)
+	for rank, candidate in ipairs(payee_candidates) do
+		candidate.sort_text = ("%06d"):format(rank)
+	end
 	return { accounts = candidates, payees = payee_candidates, tags = tag_list }
+end
+
+local function payee_matches_words(label, completed_words)
+	if #completed_words == 0 then
+		return true
+	end
+
+	local index = 1
+	for word in vim.fn.tolower(label):gmatch("%S+") do
+		if vim.startswith(word, completed_words[index]) then
+			index = index + 1
+			if index > #completed_words then
+				return true
+			end
+		end
+	end
+	return false
 end
 
 local function payee_range(ctx)
@@ -309,6 +326,7 @@ local function payee_range(ctx)
 			["end"] = { line = ctx.pos.row, character = end_col },
 		},
 		payee_suffix = ctx.line:sub(end_col + 1, end_col + 1):match("[|;]") and " " or "",
+		payee_completed_text = ctx.line:sub(start_index, ctx.pos.col):match("^(.*%s)"),
 	}
 end
 
@@ -508,9 +526,17 @@ function source:complete(candidates, range, callback)
 		end
 	end
 	local nested = range.component and range.component.start.character > range.account.start.character
+	local completed_words = {}
+	if range.payee_completed_text then
+		for word in vim.fn.tolower(range.payee_completed_text):gmatch("%S+") do
+			table.insert(completed_words, word)
+		end
+	end
 	for _, candidate in ipairs(candidates) do
 		-- At the first level, identical account/component edits need only one entry.
-		if not candidate.component or nested or not full_labels[candidate.label] then
+		if (not candidate.component or nested or not full_labels[candidate.label])
+			and (not range.payee or payee_matches_words(candidate.label, completed_words))
+		then
 			table.insert(items, {
 				label = candidate.label,
 				kind = kind,
@@ -527,24 +553,31 @@ function source:complete(candidates, range, callback)
 	end
 	callback({
 		items = items,
-		is_incomplete_forward = false,
-		is_incomplete_backward = false,
+		-- Blink's cache compares only the current keyword, not the previous words.
+		is_incomplete_forward = range.payee ~= nil,
+		is_incomplete_backward = range.payee ~= nil,
 	})
 end
 
 function source:finish_reload(root_path, stdout)
-	self.cache = build_candidates(root_path, stdout)
+	local ok, candidates = pcall(build_candidates, root_path, stdout)
+	self.cache = ok and candidates or { accounts = {}, payees = {}, tags = { names = {}, values = {} } }
 	self.cache_root = root_path
 	self.cache_time = vim.uv.now()
 	self.loading = false
+	if not ok then
+		vim.notify("hledger completion: " .. tostring(candidates), vim.log.levels.ERROR)
+	end
 
 	local remaining = {}
 	for _, waiter in ipairs(self.waiters) do
 		if not waiter.cancelled then
-			if waiter.root == root_path then
+			if waiter.root ~= root_path then
+				table.insert(remaining, waiter)
+			elseif ok then
 				self:complete(self.cache, waiter.range, waiter.callback)
 			else
-				table.insert(remaining, waiter)
+				waiter.callback(empty_response())
 			end
 		end
 	end
