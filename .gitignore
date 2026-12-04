@@ -44,3 +44,4 @@ claude/file-history
 /pi-console/hosts.yaml
 /.todo
 /.notes
+/lazygit/state.yml.lock

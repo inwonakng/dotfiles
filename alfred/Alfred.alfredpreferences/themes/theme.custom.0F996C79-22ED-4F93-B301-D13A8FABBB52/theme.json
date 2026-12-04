@@ -1,0 +1,67 @@
+{
+  "alfredtheme" : {
+    "search" : {
+      "backgroundSelected" : "#1B9BBCFF",
+      "paddingHorizontal" : 14,
+      "spacing" : 8,
+      "text" : {
+        "size" : 29,
+        "colorSelected" : "#FFFFFFFF",
+        "font" : "System Light",
+        "color" : "#FFFFFFFF"
+      },
+      "background" : "#00000033",
+      "roundness" : 16,
+      "paddingVertical" : 7
+    },
+    "window" : {
+      "color" : "#00000000",
+      "paddingHorizontal" : 0,
+      "width" : 544,
+      "borderPadding" : 0,
+      "borderColor" : "#00000000",
+      "blur" : 0,
+      "roundness" : 13,
+      "paddingVertical" : 0
+    },
+    "credit" : "me",
+    "blurMode" : 0,
+    "visualEffectMode" : 2,
+    "result" : {
+      "textSpacing" : 8,
+      "subtext" : {
+        "size" : 12,
+        "colorSelected" : "#FFFFFFCC",
+        "font" : "System",
+        "color" : "#FFFFFF7F"
+      },
+      "shortcut" : {
+        "size" : 18,
+        "colorSelected" : "#FFFFFFFF",
+        "font" : "System",
+        "color" : "#FFFFFF7F"
+      },
+      "backgroundSelected" : "#1B9BBCFF",
+      "text" : {
+        "size" : 20,
+        "colorSelected" : "#FFFFFFFF",
+        "font" : "System",
+        "color" : "#FFFFFFCC"
+      },
+      "iconPaddingHorizontal" : 5,
+      "roundness" : 16,
+      "paddingVertical" : 0,
+      "iconSize" : 48
+    },
+    "appearanceMode" : 0,
+    "separator" : {
+      "color" : "#00000000",
+      "thickness" : 0
+    },
+    "scrollbar" : {
+      "color" : "#FFFFFF33",
+      "thickness" : 4
+    },
+    "name" : "Custom 2"
+  }
+}

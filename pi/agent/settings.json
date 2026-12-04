@@ -1,5 +1,5 @@
 {
-  "lastChangelogVersion": "1.4.0",
+  "lastChangelogVersion": "1.8.0",
   "theme": "dark",
   "packages": [
     "git:git@github.com:inwonakng/api-relay-server.git",
