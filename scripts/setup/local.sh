@@ -19,3 +19,7 @@ ln -snf ~/dotfiles/litenvim/ ~/.config/nvim
 ln -snf ~/dotfiles/tmux ~/.config/tmux
 ln -snf ~/dotfiles/tmux/tmux.conf.local ~/.config/tmux/tmux.conf
 ln -snf ~/dotfiles/pi ~/.pi
+
+# macos text system keybindings (C-d/C-u page down/up, e.g. in Alfred)
+mkdir -p ~/Library/KeyBindings
+ln -snf ~/dotfiles/macos/DefaultKeyBinding.dict ~/Library/KeyBindings/DefaultKeyBinding.dict

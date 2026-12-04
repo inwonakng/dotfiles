@@ -1,0 +1,4 @@
+{
+  "^d" = "scrollPageDown:";
+  "^u" = "scrollPageUp:";
+}
