@@ -119,7 +119,7 @@ cmp.setup({
 		},
 		per_filetype = {
 			codecompanion = { "codecompanion" },
-			ledger = { inherit_defaults = true, "hledger_accounts", "omni" },
+			ledger = { inherit_defaults = true, "hledger_accounts" },
 		},
 		providers = {
 			hledger_accounts = {
