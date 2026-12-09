@@ -1,5 +1,6 @@
 -- Rift supplies membership and commits focus; this overlay never activates an app
--- while cycling. Snapshots stay in memory only for the duration of one invocation.
+-- while cycling. Card-sized previews are cached in memory across invocations so
+-- cards fill immediately; each open refreshes the visible ones in the background.
 require("hs.canvas")
 require("hs.eventtap")
 require("hs.keycodes")
@@ -11,7 +12,9 @@ require("hs.logger")
 local Picker = {}
 Picker.__index = Picker
 local log = hs.logger.new("rift-picker", "info")
-local previewH, cardH, gap, padding = 110, 148, 8, 10
+local previewH, cardH, maxCardW, gap, padding = 110, 148, 300, 8, 10
+-- A cached landscape preview is ~1 MB; bound the total across workspaces.
+local cacheLimit = 32
 local headerH, footerH = 30, 22
 local navigation = {
     [hs.keycodes.map.h] = { -1, 0 }, [hs.keycodes.map.l] = { 1, 0 },
@@ -32,7 +35,7 @@ local function arrange(session)
         local size = entry.window.frame and entry.window.frame.size
         local ratio = size and size.width > 0 and size.height > 0 and size.width / size.height or 208 / previewH
         -- Keep extreme portrait/wide windows usable without dominating a row.
-        local width = math.min(maxWidth, math.max(80, math.min(300, math.floor(previewH * ratio + 0.5))))
+        local width = math.min(maxWidth, math.max(80, math.min(maxCardW, math.floor(previewH * ratio + 0.5))))
         local row = rows[#rows]
         local spacing = #row.items > 0 and gap or 0
         if #row.items > 0 and row.width + spacing + width > maxWidth then
@@ -88,7 +91,41 @@ local function moveSelection(session, horizontal, vertical)
 end
 
 function Picker.new(request, select)
-    return setmetatable({ request = request, select = select, pressed = {} }, Picker)
+    return setmetatable({ request = request, select = select, pressed = {},
+        previews = {}, cached = 0, clock = 0 }, Picker)
+end
+
+-- Full-resolution captures are tens of MB each on Retina. Resample to the
+-- largest card that can show this window (never upscale) before keeping it.
+-- hs.image:setSize only relabels the image. An offscreen canvas renders at the
+-- display's backing scale (2x pixels on Retina) and measured ~3x faster than
+-- hs.image:bitmapRepresentation, which converts colour spaces.
+local function thumbnail(image)
+    local size = image:size()
+    if size.w <= 0 or size.h <= 0 then return nil end
+    local scale = math.max(maxCardW / size.w, previewH / size.h)
+    if scale >= 0.5 then return image end
+    local w, h = math.ceil(size.w * scale), math.ceil(size.h * scale)
+    local canvas = assert(hs.canvas.new({ x = 0, y = 0, w = w, h = h }))
+    canvas:appendElements({ type = "image", image = image, imageScaling = "scaleToFit",
+        frame = { x = 0, y = 0, w = w, h = h } })
+    local small = canvas:imageFromCanvas()
+    canvas:delete()
+    return small
+end
+
+function Picker:remember(id, image)
+    self.clock = self.clock + 1
+    if not self.previews[id] then self.cached = self.cached + 1 end
+    self.previews[id] = { image = image, used = self.clock }
+    while self.cached > cacheLimit do
+        local oldest, used = nil, math.huge
+        for key, cached in pairs(self.previews) do
+            if cached.used < used then oldest, used = key, cached.used end
+        end
+        self.previews[oldest] = nil
+        self.cached = self.cached - 1
+    end
 end
 
 function Picker:cancel()
@@ -207,9 +244,18 @@ function Picker:captureNext()
                 self.capture = nil
                 if self.session ~= session then return end
                 entry.captured = true
-                local ok, preview = pcall(hs.window.snapshotForID, entry.window.window_server_id)
-                if ok then entry.preview = preview end -- Protected/uncapturable windows keep their icon.
-                self:draw()
+                local id = entry.window.window_server_id
+                local ok, preview = pcall(function()
+                    local image = hs.window.snapshotForID(id)
+                    return image and thumbnail(image)
+                end)
+                -- Uncapturable windows (protected, minimized) keep the last
+                -- cached preview, or their icon if there never was one.
+                if ok and preview then
+                    entry.preview = preview
+                    self:remember(id, preview)
+                    self:draw()
+                end
                 self:captureNext()
             end)
             return
@@ -270,6 +316,14 @@ function Picker:step(direction)
         if self.session ~= session then return end
         if not snapshot or #snapshot.entries == 0 then self:cancel(); return end
         session.snapshot = snapshot
+        for _, entry in ipairs(snapshot.entries) do
+            local cached = self.previews[entry.window.window_server_id]
+            if cached then
+                self.clock = self.clock + 1
+                cached.used = self.clock
+                entry.preview = cached.image
+            end
+        end
         local origin = (snapshot.focused or session.direction < 0) and 0 or -1
         session.selected = (origin + session.direction) % #snapshot.entries + 1
         for _, move in ipairs(session.moves) do moveSelection(session, move[1], move[2]) end
@@ -320,6 +374,7 @@ function Picker:stop()
     self:cancel()
     if self.shortcut then self.shortcut:stop(); self.shortcut = nil end
     self.pressed = {}
+    self.previews, self.cached = {}, 0
 end
 
 function Picker:status()
@@ -332,7 +387,7 @@ function Picker:status()
     end
     return { active = session ~= nil, visible = self.canvas ~= nil,
         enabled = self.shortcut ~= nil and self.shortcut:isEnabled(),
-        workspace = snapshot and snapshot.workspace, windows = ids, previews = previews,
+        workspace = snapshot and snapshot.workspace, windows = ids, previews = previews, cached = self.cached,
         selected = session and session.selected }
 end
 
