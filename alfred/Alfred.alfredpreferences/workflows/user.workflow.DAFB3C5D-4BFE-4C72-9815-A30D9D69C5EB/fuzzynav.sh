@@ -1,10 +1,8 @@
 #!/bin/bash
 # Alfred Script Filter: fuzzy file navigation with fd + fzf.
 #
-# Usage: bash fuzzynav.sh <path-prefix> <field-prefix> <query>
-#   path-prefix   text consumed by the keyword that belongs to the path ("~" or "/")
-#   field-prefix  text Alfred's search field needs before the path to re-trigger
-#                 this filter on autocomplete (e.g. "ff ")
+# Usage: bash fuzzynav.sh <path-prefix> <query>
+#   path-prefix   part of the path consumed by the keyword ("~", "/", or "")
 #   query         what was typed after the keyword
 #
 # The typed path is split into the deepest existing folder (search root) and the
@@ -18,8 +16,7 @@ depth="${max_depth:-6}"
 limit="${max_results:-50}"
 
 path_prefix="$1"
-field_prefix="$2"
-input="$path_prefix$3"
+input="$path_prefix$2"
 
 message() {
   jq -n --arg title "$1" --arg subtitle "$2" \
@@ -94,10 +91,11 @@ if [ -z "$results" ]; then
   exit 0
 fi
 
+# Alfred retains the keyword; autocomplete replaces only its argument.
 printf '%s\n' "$results" | jq -R -n \
   --arg base_abs "$base_abs" \
   --arg base_disp "$dir_part" \
-  --arg field "$field_prefix" '
+  --arg prefix "$path_prefix" '
   {items: [inputs | select(length > 0) |
     (endswith("/")) as $isdir |
     rtrimstr("/") as $rel |
@@ -110,7 +108,7 @@ printf '%s\n' "$results" | jq -R -n \
       arg: $abs,
       icon: {type: "fileicon", path: $abs},
       quicklookurl: $abs,
-      autocomplete: ($field + $disp + (if $isdir then "/" else "" end)),
+      autocomplete: (($disp | ltrimstr($prefix)) + (if $isdir then "/" else "" end)),
       valid: ($isdir | not),
       text: {copy: $abs, largetype: $abs},
       mods: {

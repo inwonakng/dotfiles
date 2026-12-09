@@ -146,7 +146,7 @@
 				<key>runningsubtext</key>
 				<string>Searching…</string>
 				<key>script</key>
-				<string>bash ./fuzzynav.sh '~' '' "$1"</string>
+				<string>bash ./fuzzynav.sh '~' "$1"</string>
 				<key>scriptargtype</key>
 				<integer>1</integer>
 				<key>scriptfile</key>
@@ -195,7 +195,7 @@
 				<key>runningsubtext</key>
 				<string>Searching…</string>
 				<key>script</key>
-				<string>bash ./fuzzynav.sh '/' '' "$1"</string>
+				<string>bash ./fuzzynav.sh '/' "$1"</string>
 				<key>scriptargtype</key>
 				<integer>1</integer>
 				<key>scriptfile</key>
@@ -244,7 +244,7 @@
 				<key>runningsubtext</key>
 				<string>Searching…</string>
 				<key>script</key>
-				<string>bash ./fuzzynav.sh '' 'ff ' "$1"</string>
+				<string>bash ./fuzzynav.sh '' "$1"</string>
 				<key>scriptargtype</key>
 				<integer>1</integer>
 				<key>scriptfile</key>
