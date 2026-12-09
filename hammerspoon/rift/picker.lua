@@ -1,6 +1,6 @@
--- Rift supplies membership and commits focus; this overlay never activates an app
--- while cycling. Card-sized previews are cached in memory across invocations so
--- cards fill immediately; each open refreshes the visible ones in the background.
+-- Rift supplies membership; the overlay delegates selection to the native focus
+-- path and never activates an app while cycling. Card-sized previews are cached
+-- across invocations and refreshed in the background on each open.
 require("hs.canvas")
 require("hs.eventtap")
 require("hs.keycodes")
@@ -12,7 +12,7 @@ require("hs.logger")
 local Picker = {}
 Picker.__index = Picker
 local log = hs.logger.new("rift-picker", "info")
-local previewH, cardH, maxCardW, gap, padding = 110, 148, 300, 8, 10
+local previewH, baseCardH, maxCardW, gap, padding = 110, 148, 300, 8, 10
 -- A cached landscape preview is ~1 MB; bound the total across workspaces.
 local cacheLimit = 32
 local headerH, footerH = 30, 22
@@ -21,11 +21,16 @@ local navigation = {
     [hs.keycodes.map.j] = { 0, 1 }, [hs.keycodes.map.k] = { 0, -1 },
 }
 
+local function navigationModifiers(flags, allWindows)
+    return flags.cmd and not flags.alt and (not flags.ctrl or allWindows)
+end
+
 local function arrange(session)
     local screen = hs.screen.mainScreen():frame()
     local layout = session.layout
     if layout and layout.screenW == screen.w and layout.screenH == screen.h then return layout end
     local maxWidth = math.min(856, screen.w - padding * 2 - 24)
+    local cardH = baseCardH + (session.allWindows and 16 or 0)
     local rowLimit = math.max(1, math.min(2,
         math.floor((screen.h - headerH - footerH - 24 + gap) / (cardH + gap))))
     local rows, positions, pages = { { items = {}, width = 0 } }, {}, {}
@@ -69,7 +74,8 @@ local function arrange(session)
             end
         end
     end
-    layout = { rows = rows, positions = positions, pages = pages, screenW = screen.w, screenH = screen.h }
+    layout = { rows = rows, positions = positions, pages = pages, cardH = cardH,
+        screenW = screen.w, screenH = screen.h }
     session.layout = layout
     return layout
 end
@@ -144,7 +150,7 @@ function Picker:finish()
     if not session.snapshot then session.released = true; return end
     local entry = session.snapshot.entries[session.selected]
     self:cancel()
-    if entry then self.select(entry.window, session.snapshot) end
+    if entry then self.select(entry, session.snapshot) end
 end
 
 local function text(value, x, y, w, h, size, color, alignment)
@@ -173,23 +179,27 @@ function Picker:draw()
     else
         self.canvas:frame(frame)
     end
+    local name = session.snapshot.name
+    local heading = session.allWindows and "All windows" or (width < 240 and name or "Workspace " .. name)
+    local showCount = not session.allWindows or width >= 160
     local elements = {
         { type = "rectangle", action = "fill", fillColor = { white = 0.08, alpha = 0.97 },
             roundedRectRadii = { xRadius = 14, yRadius = 14 },
             frame = { x = 0, y = 0, w = width, h = height } },
-        text(width < 240 and session.snapshot.name or "Workspace " .. session.snapshot.name,
-            padding, 7, width - 80, 18, 12),
-        text(session.selected .. " / " .. #entries, width - 70, 7, 60, 18, 11,
-            { white = 0.65 }, "right"),
+        text(heading, padding, 7, width - (showCount and 80 or padding * 2), 18, 12),
         text(width < 240 and "hjkl · Tab · Esc" or "hjkl / Tab to move · Esc to cancel",
             padding, height - 17, width - padding * 2, 15, 10, { white = 0.6 }, "center"),
     }
+    if showCount then
+        table.insert(elements, text(session.selected .. " / " .. #entries, width - 70, 7, 60, 18, 11,
+            { white = 0.65 }, "right"))
+    end
     for index = first, last do
         local entry = entries[index]
         local position = layout.positions[index]
         local x, y, cardW = position.x, position.y, position.width
         local selected = index == session.selected
-        local cardFrame = { x = x, y = y, w = cardW, h = cardH }
+        local cardFrame = { x = x, y = y, w = cardW, h = layout.cardH }
         local corners = { xRadius = 8, yRadius = 8 }
         table.insert(elements, {
             type = "rectangle", action = "fill", fillColor = { white = selected and 0.22 or 0.13 },
@@ -222,6 +232,10 @@ function Picker:draw()
         local title = entry.window.title
         table.insert(elements, text(title and title ~= "" and title or "Untitled", x + 35, y + previewH + 19,
             cardW - 42, 16, 10, { white = 0.65 }))
+        if entry.workspaceName then
+            table.insert(elements, text(entry.workspaceName, x + 7, y + previewH + 35,
+                cardW - 14, 16, 10, { hex = "#8ab4f8" }))
+        end
         -- Outline last so the preview never covers the selection highlight.
         table.insert(elements, { type = "rectangle", action = "stroke",
             strokeColor = selected and { hex = "#8ab4f8" } or { white = 0.25 },
@@ -249,7 +263,7 @@ function Picker:captureNext()
                     local image = hs.window.snapshotForID(id)
                     return image and thumbnail(image)
                 end)
-                -- Uncapturable windows (protected, minimized) keep the last
+                -- Uncapturable windows (protected, minimized, hidden) keep the last
                 -- cached preview, or their icon if there never was one.
                 if ok and preview then
                     entry.preview = preview
@@ -275,11 +289,11 @@ function Picker:navigate(horizontal, vertical)
     end
 end
 
-function Picker:step(direction)
+function Picker:step(direction, allWindows)
     local session = self.session
     if session and session.released then self:cancel(); session = nil end
     if session then self:navigate(direction, 0); return end
-    session = { direction = direction, moves = {} }
+    session = { direction = direction, moves = {}, allWindows = allWindows }
     self.session = session
     local types = hs.eventtap.event.types
     self.keys = hs.eventtap.new({ types.keyDown, types.flagsChanged,
@@ -293,7 +307,7 @@ function Picker:step(direction)
             -- The persistent shortcut tap owns navigation, including key-up
             -- suppression. Leave those events for it rather than cancelling.
             if code ~= hs.keycodes.map.tab
-                and not (navigation[code] and flags.cmd and not flags.alt and not flags.ctrl) then
+                and not (navigation[code] and navigationModifiers(flags, session.allWindows)) then
                 self:cancel()
             end
         else
@@ -312,7 +326,7 @@ function Picker:step(direction)
         if not self.keys:isEnabled() then self:cancel(); return end
         if not hs.eventtap.checkKeyboardModifiers().cmd then self:finish() end
     end)
-    self.request(function(snapshot)
+    self.request(session.allWindows, function(snapshot)
         if self.session ~= session then return end
         if not snapshot or #snapshot.entries == 0 then self:cancel(); return end
         session.snapshot = snapshot
@@ -324,7 +338,7 @@ function Picker:step(direction)
                 entry.preview = cached.image
             end
         end
-        local origin = (snapshot.focused or session.direction < 0) and 0 or -1
+        local origin = (snapshot.firstIsFocused or session.direction < 0) and 0 or -1
         session.selected = (origin + session.direction) % #snapshot.entries + 1
         for _, move in ipairs(session.moves) do moveSelection(session, move[1], move[2]) end
         session.moves = nil
@@ -349,14 +363,18 @@ function Picker:start()
             return false
         end
         local flags = event:getFlags()
-        if not flags.cmd or flags.alt or flags.ctrl then return false end
-        if code == hs.keycodes.map.tab then
+        local session = self.session and not self.session.released and self.session
+        local tab = code == hs.keycodes.map.tab
+        local allowCtrl = (session and session.allWindows) or (tab and not session)
+        if not navigationModifiers(flags, allowCtrl) then return false end
+        -- Ctrl sets the scope at open; releasing it never changes the current session.
+        if tab then
             self.pressed[code] = true
-            self:step(flags.shift and -1 or 1)
+            self:step(flags.shift and -1 or 1, flags.ctrl == true)
             return true
         end
         local move = navigation[code]
-        if move and self.session and not self.session.released then
+        if move and session then
             self.pressed[code] = true
             self:navigate(move[1], move[2])
             return true
@@ -387,7 +405,8 @@ function Picker:status()
     end
     return { active = session ~= nil, visible = self.canvas ~= nil,
         enabled = self.shortcut ~= nil and self.shortcut:isEnabled(),
-        workspace = snapshot and snapshot.workspace, windows = ids, previews = previews, cached = self.cached,
+        allWindows = session and session.allWindows, workspace = snapshot and snapshot.workspace,
+        windows = ids, previews = previews, cached = self.cached,
         selected = session and session.selected }
 end
 

@@ -310,9 +310,9 @@ function M.refreshIndicator()
     end)
 end
 
-local function context()
+local function context(space)
     -- Keep membership and active workspace in one snapshot across async queries.
-    for _, workspace in ipairs(query("workspaces")) do
+    for _, workspace in ipairs(query("workspaces", space)) do
         if workspace.is_active then return workspace.windows, workspace.id end
     end
     return {}, "default"
@@ -418,9 +418,9 @@ local function stopWatchingInput(guard)
     inputGuards[guard] = nil
 end
 
-local function focusWindow(window, afterFocus, expectedWorkspace, valid)
+local function focusWindow(window, afterFocus, expectedWorkspace, valid, space)
     local revision, initial, initialApp = workspaceRevision, focusedId(), frontmostPid()
-    local windows, workspace = context()
+    local windows, workspace = context(space)
     -- Queries yield to the event stream. Never apply an old action after a switch
     -- or after the user/app has selected a different native window.
     if revision ~= workspaceRevision or focusedId() ~= initial or frontmostPid() ~= initialApp
@@ -459,7 +459,7 @@ local function focusWindow(window, afterFocus, expectedWorkspace, valid)
                 stacked = stackAndRefresh(windows)
             end
             if focusedId() ~= id then return false end
-            local activeWindows, activeWorkspace = context()
+            local activeWindows, activeWorkspace = context(space)
             if revision ~= workspaceRevision or workspace ~= activeWorkspace
                 or (valid and not valid()) then return false end
             local member = History.find(activeWindows, window)
@@ -488,7 +488,7 @@ local function focusWindow(window, afterFocus, expectedWorkspace, valid)
     end
 end
 
-local function focus(window, afterFocus, expectedWorkspace, valid)
+local function focus(window, afterFocus, expectedWorkspace, valid, space)
     local intent = focusIntent
     local guard, inputValid
     if afterFocus then
@@ -501,7 +501,7 @@ local function focus(window, afterFocus, expectedWorkspace, valid)
     end
     -- Always remove the temporary input listener, including cancellation/error
     -- paths which yield through native tasks before returning here.
-    local ok, selected, reason = pcall(focusWindow, window, afterFocus, expectedWorkspace, currentIntent)
+    local ok, selected, reason = pcall(focusWindow, window, afterFocus, expectedWorkspace, currentIntent, space)
     if guard then stopWatchingInput(guard) end
     if not ok then error(selected, 0) end
     return selected, reason
@@ -895,25 +895,61 @@ function M.toggleFloat()
     end)
 end
 
-local function requestPicker(done)
+local function pickerWorkspaces(skipSpace)
+    local workspaces, spaces = {}, {}
+    for _, display in ipairs(query("displays")) do
+        local space = display.space
+        if space and space ~= skipSpace and not spaces[space] then
+            spaces[space] = true
+            for _, workspace in ipairs(query("workspaces", space)) do
+                workspace.display = display
+                table.insert(workspaces, workspace)
+            end
+        end
+    end
+    return workspaces
+end
+
+local function pickerActive(workspaces)
+    local active
+    for _, workspace in ipairs(workspaces) do
+        if workspace.is_focused then return workspace end
+        if workspace.is_active and not active then active = workspace end
+    end
+    return active
+end
+
+local function pickerEligible(window, allWindows)
+    return window and (not allWindows or not window.externally_managed)
+end
+
+local function requestPicker(allWindows, done)
     focusIntent = focusIntent + 1
     local intent, revision, token = focusIntent, workspaceRevision, generation
     local initial, initialApp = focusedId(), frontmostPid()
     enqueue(function()
         local ok, snapshot = pcall(function()
             if not stream then return end
-            local workspaces = query("workspaces")
+            local active = pickerActive(query("workspaces"))
+            if not active and not allWindows then return end
+            local workspaces
+            if allWindows then
+                local activeId = active and active.id
+                workspaces, active = pickerWorkspaces(), nil
+                for _, workspace in ipairs(workspaces) do
+                    if workspace.id == activeId then active = workspace; break end
+                end
+                -- In per-display mode, different displays can have the same indices.
+                table.sort(workspaces, function(a, b)
+                    if a.index ~= b.index then return a.index < b.index end
+                    return a.display.space < b.display.space
+                end)
+            end
             if intent ~= focusIntent or revision ~= workspaceRevision or token ~= generation
                 or focusedId() ~= initial or frontmostPid() ~= initialApp then return end
-            local active
-            for _, workspace in ipairs(workspaces) do
-                if workspace.is_focused then active = workspace; break end
-                if workspace.is_active and not active then active = workspace end
-            end
-            if not active then return end
             local entries, seen, icons = {}, {}, {}
-            local function add(window)
-                if not window or seen[window.window_server_id] then return end
+            local function add(window, workspace)
+                if not pickerEligible(window, allWindows) or seen[window.window_server_id] then return end
                 local available = pcall(nativeWindow, window)
                 if not available then return end
                 seen[window.window_server_id] = true
@@ -921,47 +957,123 @@ local function requestPicker(done)
                 if bundle and icons[bundle] == nil then
                     icons[bundle] = hs.image.imageFromAppBundle(bundle) or false
                 end
-                table.insert(entries, { window = window, icon = icons[bundle] or nil })
+                table.insert(entries, { window = window, icon = icons[bundle] or nil,
+                    workspaceName = allWindows and workspace.name or nil,
+                    display = allWindows and workspace.display or nil })
             end
-            local focused = nativeFocused(active.windows)
-            add(focused)
-            for _, record in ipairs(history and history.recent[active.id] or {}) do
-                add(History.find(active.windows, record.window))
+            local function addWorkspace(workspace, focused)
+                add(focused, workspace)
+                for _, record in ipairs(history and history.recent[workspace.id] or {}) do
+                    add(History.find(workspace.windows, record.window), workspace)
+                end
+                for _, window in ipairs(workspace.windows) do add(window, workspace) end
             end
-            for _, window in ipairs(active.windows) do add(window) end
-            return { entries = entries, workspace = active.id, name = active.name,
-                focused = focused ~= nil, intent = intent, revision = revision, generation = token,
-                initial = initial, initialApp = initialApp }
+            local focused = active and nativeFocused(active.windows)
+            if active then addWorkspace(active, focused) end
+            if allWindows then
+                for _, workspace in ipairs(workspaces) do
+                    if workspace ~= active then addWorkspace(workspace, History.focused(workspace.windows)) end
+                end
+            end
+            return { entries = entries, workspace = active and active.id, name = active and active.name,
+                allWindows = allWindows, firstIsFocused = focused ~= nil and (not allWindows
+                    or (#entries > 0 and entries[1].window == focused)),
+                intent = intent, revision = revision, generation = token, initial = initial, initialApp = initialApp }
         end)
         done(ok and snapshot or nil)
         if not ok then error(snapshot) end
     end)
 end
 
-local function selectPicker(window, snapshot)
+local function pickerMember(workspaces, window, allWindows, workspaceId, activeOnly)
+    for _, workspace in ipairs(workspaces) do
+        if (not workspaceId or workspace.id == workspaceId) and (not activeOnly or workspace.is_active) then
+            local member = History.find(workspace.windows, window)
+            if pickerEligible(member, allWindows) then return workspace, member end
+        end
+    end
+end
+
+local function selectPicker(entry, snapshot)
     if not running or not stream then return end
     local guard, inputValid = watchInput()
     if not guard then return end
-    local function valid()
-        return inputValid() and snapshot.intent == focusIntent
-            and snapshot.revision == workspaceRevision and snapshot.generation == generation
+    local revision = snapshot.revision
+    local function currentIntent()
+        return stream and inputValid() and snapshot.intent == focusIntent and snapshot.generation == generation
+    end
+    local function valid() return currentIntent() and revision == workspaceRevision end
+    local function stillAtOrigin()
+        return valid() and focusedId() == snapshot.initial and frontmostPid() == snapshot.initialApp
     end
     enqueue(function()
         local ok, err = pcall(function()
-            if not valid() or focusedId() ~= snapshot.initial or frontmostPid() ~= snapshot.initialApp then return end
-            -- Resolve membership again: a window can close or move while the
-            -- overlay is open. Never focus a stale selection in another workspace.
-            local active
-            for _, workspace in ipairs(query("workspaces")) do
-                if workspace.id == snapshot.workspace and workspace.is_active then active = workspace; break end
+            if not stillAtOrigin() then return end
+            local window, allWindows, display = entry.window, snapshot.allWindows, entry.display
+            local space = display and display.space
+            local workspaces = query("workspaces", space)
+            local workspace, member = pickerMember(workspaces, window, allWindows,
+                not allWindows and snapshot.workspace or nil, not allWindows)
+            if allWindows and not member and stillAtOrigin() then
+                -- Check the other displays only if the window left its original Space.
+                workspaces = pickerWorkspaces(space)
+                workspace, member = pickerMember(workspaces, window, allWindows)
+                if workspace then
+                    display = workspace.display
+                    space = display.space
+                end
             end
-            if not active or not valid() or focusedId() ~= snapshot.initial
-                or frontmostPid() ~= snapshot.initialApp then return end
-            local member = History.find(active.windows, window)
-            if not member then return end
-            local native = nativeWindow(member)
+            if not member or not stillAtOrigin() then return end
+            if not workspace.is_active then
+                local destination = workspace.id
+                local function onTargetDisplay(commandWorkspaces)
+                    local active = pickerActive(commandWorkspaces)
+                    if not active then return false end
+                    if active.display_uuid then return active.display_uuid == display.uuid end
+                    for _, candidate in ipairs(workspaces) do
+                        if candidate.id == active.id and (not candidate.display or candidate.display == display) then
+                            return true
+                        end
+                    end
+                    return false
+                end
+                local commandWorkspaces = query("workspaces")
+                if not stillAtOrigin() or not pcall(nativeWindow, member) then return end
+                if not onTargetDisplay(commandWorkspaces) then
+                    -- Workspace indices can be display-local. Confirm Rift's command context after focusing it.
+                    cli({ "execute", "display", "focus", "--uuid", display.uuid })
+                    if not currentIntent() then return end
+                    commandWorkspaces = query("workspaces")
+                    if not currentIntent() or not onTargetDisplay(commandWorkspaces) then return end
+                end
+                workspace, member = pickerMember(commandWorkspaces, window, allWindows, destination)
+                if not member or not pcall(nativeWindow, member) then return end
+                if not workspace.is_active then
+                    cli({ "execute", "workspace", "switch", tostring(workspace.index) })
+                    -- The active destination and fresh membership matter, not the number or timing of events.
+                    local deadline = now() + 1
+                    while currentIntent() do
+                        local scoped = query("workspaces", space)
+                        if not currentIntent() then return end
+                        workspace, member = pickerMember(scoped, window, allWindows, destination)
+                        if not member or workspace.is_active then break end
+                        if now() >= deadline then return end
+                        sleep(0.02)
+                    end
+                    if not currentIntent() or not member then return end
+                end
+                revision = workspaceRevision
+            end
+            local native
+            if allWindows then
+                local available
+                available, native = pcall(nativeWindow, member)
+                if not available then return end
+            else
+                native = nativeWindow(member)
+            end
             if native:isMinimized() then native:unminimize() end
-            if history then history:selectGroup(active.id, member, member.is_floating, valid) end
+            if history then history:selectGroup(workspace.id, member, member.is_floating, valid, space) end
         end)
         stopWatchingInput(guard)
         if not ok then error(err) end
