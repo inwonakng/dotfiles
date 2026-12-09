@@ -15,7 +15,7 @@ local log = hs.logger.new("rift-picker", "info")
 local previewH, baseCardH, maxCardW, gap, padding = 110, 148, 300, 8, 10
 -- A cached landscape preview is ~1 MB; bound the total across workspaces.
 local cacheLimit = 32
-local headerH, footerH = 30, 22
+local headerH, footerH, maxRows = 30, 22, 4
 local navigation = {
     [hs.keycodes.map.h] = { -1, 0 }, [hs.keycodes.map.l] = { 1, 0 },
     [hs.keycodes.map.j] = { 0, 1 }, [hs.keycodes.map.k] = { 0, -1 },
@@ -25,16 +25,9 @@ local function navigationModifiers(flags, allWindows)
     return flags.cmd and not flags.alt and (not flags.ctrl or allWindows)
 end
 
-local function arrange(session)
-    local screen = hs.screen.mainScreen():frame()
-    local layout = session.layout
-    if layout and layout.screenW == screen.w and layout.screenH == screen.h then return layout end
-    local maxWidth = math.min(856, screen.w - padding * 2 - 24)
-    local cardH = baseCardH + (session.allWindows and 16 or 0)
-    local rowLimit = math.max(1, math.min(2,
-        math.floor((screen.h - headerH - footerH - 24 + gap) / (cardH + gap))))
-    local rows, positions, pages = { { items = {}, width = 0 } }, {}, {}
-    for index, entry in ipairs(session.snapshot.entries) do
+local function packRows(entries, maxWidth)
+    local rows, positions = { { items = {}, width = 0 } }, {}
+    for index, entry in ipairs(entries) do
         -- Use Rift's opening geometry, not asynchronously arriving snapshots,
         -- so cards don't change width or jump between rows while cycling.
         local size = entry.window.frame and entry.window.frame.size
@@ -52,6 +45,24 @@ local function arrange(session)
         table.insert(row.items, index)
         row.width = row.width + spacing + width
     end
+    return rows, positions
+end
+
+local function arrange(session)
+    local screen = hs.screen.mainScreen():frame()
+    local layout = session.layout
+    if layout and layout.screenW == screen.w and layout.screenH == screen.h then return layout end
+    local availableWidth = screen.w - padding * 2 - 24
+    local comfortableWidth = math.min(856, availableWidth)
+    local cardH = baseCardH + (session.allWindows and 16 or 0)
+    local rowLimit = math.max(1, math.min(maxRows,
+        math.floor((screen.h - headerH - footerH - 24 + gap) / (cardH + gap))))
+    local entries = session.snapshot.entries
+    local rows, positions = packRows(entries, comfortableWidth)
+    if #rows > rowLimit and comfortableWidth < availableWidth then
+        rows, positions = packRows(entries, availableWidth)
+    end
+    local pages = {}
     for rowIndex, row in ipairs(rows) do
         local pageIndex = math.floor((rowIndex - 1) / rowLimit) + 1
         local page = pages[pageIndex] or { rows = {}, width = 0 }
