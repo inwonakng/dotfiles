@@ -20,7 +20,9 @@ local brakeTime = 0.014
 local stopSpeed = 7
 local pageTime = 0.30
 local fastPageTime = 0.17
-local turn = 2 * math.pi
+local pageHoldTime = 0.15
+local minPageTail = 0.03
+local fallbackRepeatInterval = 1 / 12
 
 local function contains(frame, point)
     return point.x >= frame.x and point.x < frame.x + frame.w
@@ -66,7 +68,7 @@ end
 local function halt(state)
     if state.motionTimer then state.motionTimer:stop(); state.motionTimer = nil end
     state.vx, state.vy, state.rx, state.ry = 0, 0, 0, 0
-    state.pages = {}
+    state.pages, state.heldPages = {}, {}
 end
 
 local function approach(current, goal, dt)
@@ -76,6 +78,42 @@ local function approach(current, goal, dt)
     local distance = goal * dt + (current - goal) * tau * blend
     if goal == 0 and math.abs(next) < stopSpeed then next = 0 end
     return next, distance
+end
+
+local function rampIntegral(t)
+    return (t - math.sin(math.pi * t) / math.pi) / 2
+end
+
+local function stepPage(state, page, now, dt)
+    local held = state.heldPages[page.key] == page
+    if held and now >= page.expires then
+        state.heldPages[page.key], held = nil, false
+    end
+    if page.velocity then
+        local distance
+        page.velocity, distance = approach(page.velocity, held and page.speed or 0, dt)
+        return distance, page.velocity == 0
+    end
+
+    local elapsed = now - page.started
+    local delivered
+    if elapsed < page.rise then
+        delivered = page.peak * page.rise * rampIntegral(elapsed / page.rise)
+    elseif now <= page.holdAt then
+        delivered = page.peak * (elapsed - page.rise / 2)
+    elseif held then
+        -- Join the held curve at the exact handoff, even on a late tick.
+        local distance
+        page.velocity, distance = approach(page.peak, page.speed, now - page.holdAt)
+        delivered = page.startupDistance + distance
+    else
+        local remaining = page.holdAt + page.fall - now
+        if remaining <= 0 then return page.distance - page.delivered, true end
+        delivered = page.distance - page.peak * page.fall * rampIntegral(remaining / page.fall)
+    end
+    local distance = delivered - page.delivered
+    page.delivered = delivered
+    return distance, false
 end
 
 local function round(value)
@@ -103,13 +141,10 @@ local function tick(state)
     local dx, dy
     state.vx, dx = approach(state.vx, gx * factor, dt)
     state.vy, dy = approach(state.vy, gy * factor, dt)
-    -- Each key adds a glide with zero velocity at both ends, without restarting the others.
     for i = #state.pages, 1, -1 do
-        local page = state.pages[i]
-        local t = math.min(1, (now - page.started) / page.duration)
-        local delivered = t == 1 and page.distance or page.distance * (t - math.sin(turn * t) / turn)
-        dy, page.delivered = dy + delivered - page.delivered, delivered
-        if t == 1 then table.remove(state.pages, i) end
+        local distance, finished = stepPage(state, state.pages[i], now, dt)
+        dy = dy + distance
+        if finished then table.remove(state.pages, i) end
     end
     -- Keep fractional pixels so low velocities and timer jitter aren't quantized away.
     local x, y = round(dx + state.rx), round(dy + state.ry)
@@ -146,28 +181,55 @@ local function jump(state, bottom)
     emit(state, 0, bottom and -1000000 or 1000000)
 end
 
+local function repeatExpiry(state, repeated, now)
+    -- A disabled/re-enabled tap can miss keyUp. Renew motion only on fresh repeats.
+    return now + state.repeatGrace + (repeated and 0 or state.repeatDelay)
+end
+
 local function holdDirection(state, key, repeated, now)
     state.lastG = nil
-    -- A disabled/re-enabled tap can miss keyUp. Renew motion only on fresh repeats.
-    state.held[key] = now + state.repeatGrace + (repeated and 0 or state.repeatDelay)
+    state.held[key] = repeatExpiry(state, repeated, now)
     animate(state)
 end
 
-local function releaseDirection(state, key)
-    state.held[key] = nil
+local function releaseKey(state, key)
+    if directions[key] then state.held[key] = nil
+    else state.heldPages[key] = nil end
 end
 
 local function pageDuration(duration, repeatInterval)
-    -- When each glide spans whole repeat periods, overlapping cosine velocities sum to a steady speed.
+    -- Keep the familiar tap timing at each repeat rate.
     local periods = repeatInterval > 0 and math.floor(duration / repeatInterval + 0.5) or 0
     return periods >= 2 and periods * repeatInterval or duration
 end
 
-local function pageBy(state, key, shift, now)
+local function holdPage(state, key, shift, repeated, now)
     state.lastG = nil
+    local expires = repeatExpiry(state, repeated, now)
+    if repeated then
+        local page = state.heldPages[key]
+        if page then page.expires = expires end
+        return
+    end
+
     local distance = state.areas[state.selected].frame.h * (key == "d" and -0.5 or 0.5)
-    state.pages[#state.pages + 1] = { distance = distance, delivered = 0, started = now,
-        duration = shift and state.fastPageDuration or state.pageDuration }
+    local duration = shift and state.fastPageDuration or state.pageDuration
+    local rise = duration / 2
+    -- Let fast taps coast at their peak until a hold can be distinguished.
+    local hold = math.max(pageHoldTime, rise)
+    local fall = math.max(minPageTail, duration - hold)
+    -- Each cosine ramp averages half the peak speed.
+    local tapArea = hold - rise / 2 + fall / 2
+    local peak = distance / tapArea
+    local page = {
+        key = key, started = now, expires = expires, distance = distance, delivered = 0,
+        rise = rise, holdAt = now + hold, fall = fall, peak = peak,
+        startupDistance = peak * (hold - rise / 2),
+        -- Slow repeat settings must not pull the velocity below the tap's peak.
+        speed = distance / math.min(state.pageRepeatInterval, tapArea),
+    }
+    state.heldPages[key] = page
+    state.pages[#state.pages + 1] = page
     animate(state)
 end
 
@@ -188,12 +250,11 @@ local function keyDown(state, key, event, flags)
     if not state.areas or flags.cmd or flags.ctrl or flags.alt or flags.fn then return false end
     if key == "tab" then
         state:defer(cycleArea, flags.shift)
-    elseif key == "d" or key == "u" then
-        state:defer(pageBy, key, flags.shift, timer.absoluteTime() / 1e9)
-    elseif key == "g" or directions[key] then
+    elseif key == "d" or key == "u" or key == "g" or directions[key] then
         local repeated = event:getProperty(eventtap.event.properties.keyboardEventAutorepeat) ~= 0
         local now = timer.absoluteTime() / 1e9
         if directions[key] then state:defer(holdDirection, key, repeated, now)
+        elseif key ~= "g" then state:defer(holdPage, key, flags.shift, repeated, now)
         elseif not repeated then state:defer(jumpChord, flags.shift, now) end
     else
         local index = state.labels[event:getCharacters(true)]
@@ -206,13 +267,14 @@ end
 local function activate()
     if session and session:isActive() then session:close(); return end
     session = Session.open(keyDown, function(state, key)
-        if directions[key] then state:defer(releaseDirection, key) end
+        if directions[key] or key == "d" or key == "u" then state:defer(releaseKey, key) end
     end, function(state, context)
         if not context.window then state:close(); return end
         -- Allow for the system's initial repeat delay, but bound motion if repeat is disabled.
         state.repeatDelay = math.min(2, math.max(0, eventtap.keyRepeatDelay()))
         local repeatInterval = eventtap.keyRepeatInterval()
         state.repeatGrace = math.min(1, math.max(0.25, 3 * repeatInterval))
+        state.pageRepeatInterval = repeatInterval > 0 and repeatInterval or fallbackRepeatInterval
         state.pageDuration = pageDuration(pageTime, repeatInterval)
         state.fastPageDuration = pageDuration(fastPageTime, repeatInterval)
         state.onClose = halt
