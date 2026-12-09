@@ -115,15 +115,10 @@ set -o vi
 [ -s "$NVM_DIR/bash_completion" ] && source "$NVM_DIR/bash_completion" # This loads nvm bash_completion
 
 # Load fzf after bash_completion so its wrappers take precedence for path-aware commands.
-# Disable fzf's Alt+C binding because Rift uses Alt.
 if command -v fzf >/dev/null 2>&1; then
-    FZF_ALT_C_COMMAND='' eval "$(fzf --bash)"
+    eval "$(fzf --bash)"
 elif [[ -f "$FZF_SCRIPT_FILE" ]]; then
-    FZF_ALT_C_COMMAND='' source "$FZF_SCRIPT_FILE"
-fi
-
-if declare -F __fzf_cd__ >/dev/null; then
-    bind -m vi-insert -x '"\C-k": eval "$(__fzf_cd__)"'
+    source "$FZF_SCRIPT_FILE"
 fi
 
 # selective loading of stuff
@@ -344,6 +339,7 @@ export FZF_CTRL_R_OPTS="
   --color header:italic
   --header 'Press CTRL-Y to copy command into clipboard'"
 
+# rebind alt-c into ctrl+k
 export FZF_ALT_C_OPTS="
   --walker-skip .git,node_modules,target
   --preview 'tree -C {}'"
