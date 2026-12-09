@@ -1,3 +1,4 @@
+local ax = require("hs.axuielement")
 local eventtap = require("hs.eventtap")
 local hotkey = require("hs.hotkey")
 local mouse = require("hs.mouse")
@@ -20,6 +21,7 @@ local roles = {
     AXIncrementor = true, AXSwitch = true,
 }
 local textAttributes = { "AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue", "AXHelp" }
+local windowButtons = { "AXCloseButton", "AXMinimizeButton", "AXZoomButton" }
 local predicate = "AXUIElementsForSearchPredicate"
 local webKeys = {
     "AXButtonSearchKey", "AXCheckBoxSearchKey", "AXControlSearchKey", "AXGraphicSearchKey",
@@ -109,6 +111,23 @@ function M.scan(context, search, checkpoint)
         if frame then visible, display = AX.visible(frame, context.displays) end
         if visible then add(element, visible, display, true) end
         if #targets >= hintLimit then return targets end
+    end
+    if context.window then
+        local window = ax.windowElement(context.window)
+        local bounds = context.window:frame()
+        -- Some apps expose standard window buttons by attribute but omit them from the child tree.
+        for _, attribute in ipairs(windowButtons) do
+            checkpoint()
+            local button = window:attributeValue(attribute)
+            if not button and attribute == "AXZoomButton" then button = window:attributeValue("AXFullScreenButton") end
+            local frame = button and AX.frame(button)
+            local part = frame and AX.intersection(frame, bounds)
+            if part then
+                local visible, display = AX.visible(part, context.displays)
+                if visible then add(button, visible, display) end
+            end
+            if #targets >= hintLimit then return targets end
+        end
     end
     AX.walk(context, function(element, role, frame, display, viewport, hasFrame)
         if hasFrame and actionable(element, role) then add(element, frame, display) end

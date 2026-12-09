@@ -2,6 +2,8 @@ local canvas = require("hs.canvas")
 
 local Overlay = {}
 Overlay.__index = Overlay
+local badgeHeight = 16
+local badgeGap = 3
 
 function Overlay.new(displays, color, ink)
     return setmetatable({ displays = displays, color = color, ink = ink, layers = {}, menuLayers = {} }, Overlay)
@@ -15,13 +17,44 @@ local function rectangle(frame, color, border)
     }
 end
 
-local function badge(elements, x, y, w, text, color, ink)
-    elements[#elements + 1] = rectangle({ x = x, y = y, w = w, h = 20 }, color)
+local function badge(elements, frame, text, size, color, ink)
+    elements[#elements + 1] = rectangle(frame, color)
     elements[#elements + 1] = {
-        type = "text", text = text, textFont = "Menlo-Bold", textSize = 12,
+        type = "text", text = text, textFont = "Menlo-Bold", textSize = size,
         textColor = ink, textAlignment = "center",
-        frame = { x = x + 2, y = y + 2, w = w - 4, h = 18 },
+        frame = { x = frame.x + 2, y = frame.y + 2, w = frame.w - 4, h = frame.h - 2 },
     }
+end
+
+local function badgeFrame(x, y, frame, display, w, used)
+    local right, bottom = display.w - w, display.h - badgeHeight
+    local center = x + (frame.w - w) / 2
+    local below, above = y + frame.h + badgeGap, y - badgeHeight - badgeGap
+    local preferred, alternate, direction = below, above, 1
+    if below > bottom then preferred, alternate, direction = above, below, -1 end
+    local function at(px, py)
+        return { x = math.max(0, math.min(px, right)), y = math.max(0, math.min(py, bottom)), w = w, h = badgeHeight }
+    end
+    local function fits(candidate)
+        for _, previous in ipairs(used) do
+            if candidate.x < previous.x + previous.w and candidate.x + w > previous.x
+                and math.abs(candidate.y - previous.y) < badgeHeight then return false end
+        end
+        return true
+    end
+    local base = at(center, preferred)
+    if fits(base) then return base end
+    -- A small sideways shift or one extra row keeps the badge close to its control.
+    local step = math.min(8, w / 2)
+    for _, row in ipairs({ preferred, preferred + direction * (badgeHeight + badgeGap), alternate }) do
+        if row >= 0 and row <= bottom then
+            for _, dx in ipairs({ 0, -step, step }) do
+                local candidate = at(center + dx, row)
+                if fits(candidate) then return candidate end
+            end
+        end
+    end
+    return base
 end
 
 local function drawLayer(layers, index, display, elements, labels, level)
@@ -59,30 +92,18 @@ function Overlay:draw(items, selected, prompt)
             end
         end
         if item.label then
-            local w = 12 + #item.label * 8
-            x, y = math.min(x, display.w - w), math.min(y, display.h - 20)
+            local w = math.min(display.w, 8 + #item.label * 7)
             local used = occupied[item.display]
-            -- Nudge overlapping badges instead of hiding controls with nearby origins.
-            for _ = 1, 12 do
-                local collision = false
-                for _, previous in ipairs(used) do
-                    if x < previous.x + previous.w and x + w > previous.x and math.abs(y - previous.y) < 20 then
-                        collision = true
-                        break
-                    end
-                end
-                if not collision then break end
-                if x + w + 3 <= display.w - w then x = x + w + 3
-                else x, y = math.min(frame.x - display.x, display.w - w), math.min(y + 21, display.h - 20) end
-            end
-            used[#used + 1] = { x = x, y = y, w = w }
-            badge(layer.labels, x, y, w, item.label, self.color, self.ink)
+            local placement = badgeFrame(x, y, frame, display, w, used)
+            used[#used + 1] = placement
+            badge(layer.labels, placement, item.label, 11, self.color, self.ink)
         end
     end
     if prompt and self.displays[prompt.display] then
         local display = self.displays[prompt.display]
         local w = math.min(display.w, math.max(180, 18 + #prompt.text * 8))
-        badge(normal[prompt.display].labels, (display.w - w) / 2, display.h - 64, w, prompt.text, self.color, self.ink)
+        badge(normal[prompt.display].labels, { x = (display.w - w) / 2, y = display.h - 64, w = w, h = 20 },
+            prompt.text, 12, self.color, self.ink)
     end
     for i, display in ipairs(self.displays) do
         drawLayer(self.layers, i, display, normal[i].outlines, normal[i].labels, canvas.windowLevels.floating - 1)
