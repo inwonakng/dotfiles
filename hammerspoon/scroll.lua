@@ -18,11 +18,8 @@ local faster = 2.25
 local accelTime = 0.018
 local brakeTime = 0.014
 local stopSpeed = 7
-local pageTime = 0.30
-local fastPageTime = 0.17
 local pageHoldTime = 0.15
-local minPageTail = 0.03
-local fallbackRepeatInterval = 1 / 12
+local pageTailTime = 0.09
 
 local function contains(frame, point)
     return point.x >= frame.x and point.x < frame.x + frame.w
@@ -81,7 +78,8 @@ local function approach(current, goal, dt)
 end
 
 local function rampIntegral(t)
-    return (t - math.sin(math.pi * t) / math.pi) / 2
+    -- A smooth rise to full speed with enough distance left for the tap tail.
+    return t ^ 5 * (3 - 2 * t) / 3
 end
 
 local function stepPage(state, page, now, dt)
@@ -95,21 +93,17 @@ local function stepPage(state, page, now, dt)
         return distance, page.velocity == 0
     end
 
-    local elapsed = now - page.started
     local delivered
-    if elapsed < page.rise then
-        delivered = page.peak * page.rise * rampIntegral(elapsed / page.rise)
-    elseif now <= page.holdAt then
-        delivered = page.peak * (elapsed - page.rise / 2)
+    if now <= page.holdAt then
+        delivered = page.speed * pageHoldTime * rampIntegral((now - page.started) / pageHoldTime)
     elseif held then
-        -- Join the held curve at the exact handoff, even on a late tick.
-        local distance
-        page.velocity, distance = approach(page.peak, page.speed, now - page.holdAt)
-        delivered = page.startupDistance + distance
+        -- Keep the ramp's peak as the hold speed, even on a late tick.
+        page.velocity = page.speed
+        delivered = page.speed * (pageHoldTime / 3 + (now - page.holdAt))
     else
-        local remaining = page.holdAt + page.fall - now
+        local remaining = page.holdAt + pageTailTime - now
         if remaining <= 0 then return page.distance - page.delivered, true end
-        delivered = page.distance - page.peak * page.fall * rampIntegral(remaining / page.fall)
+        delivered = page.distance - page.speed * pageTailTime * rampIntegral(remaining / pageTailTime)
     end
     local distance = delivered - page.delivered
     page.delivered = delivered
@@ -197,13 +191,7 @@ local function releaseKey(state, key)
     else state.heldPages[key] = nil end
 end
 
-local function pageDuration(duration, repeatInterval)
-    -- Keep the familiar tap timing at each repeat rate.
-    local periods = repeatInterval > 0 and math.floor(duration / repeatInterval + 0.5) or 0
-    return periods >= 2 and periods * repeatInterval or duration
-end
-
-local function holdPage(state, key, shift, repeated, now)
+local function holdPage(state, key, repeated, now)
     state.lastG = nil
     local expires = repeatExpiry(state, repeated, now)
     if repeated then
@@ -213,20 +201,11 @@ local function holdPage(state, key, shift, repeated, now)
     end
 
     local distance = state.areas[state.selected].frame.h * (key == "d" and -0.5 or 0.5)
-    local duration = shift and state.fastPageDuration or state.pageDuration
-    local rise = duration / 2
-    -- Let fast taps coast at their peak until a hold can be distinguished.
-    local hold = math.max(pageHoldTime, rise)
-    local fall = math.max(minPageTail, duration - hold)
-    -- Each cosine ramp averages half the peak speed.
-    local tapArea = hold - rise / 2 + fall / 2
-    local peak = distance / tapArea
     local page = {
         key = key, started = now, expires = expires, distance = distance, delivered = 0,
-        rise = rise, holdAt = now + hold, fall = fall, peak = peak,
-        startupDistance = peak * (hold - rise / 2),
-        -- Slow repeat settings must not pull the velocity below the tap's peak.
-        speed = distance / math.min(state.pageRepeatInterval, tapArea),
+        holdAt = now + pageHoldTime,
+        -- Each ramp averages one third of the peak speed, keeping the tap exactly half a page.
+        speed = distance / ((pageHoldTime + pageTailTime) / 3),
     }
     state.heldPages[key] = page
     state.pages[#state.pages + 1] = page
@@ -254,7 +233,7 @@ local function keyDown(state, key, event, flags)
         local repeated = event:getProperty(eventtap.event.properties.keyboardEventAutorepeat) ~= 0
         local now = timer.absoluteTime() / 1e9
         if directions[key] then state:defer(holdDirection, key, repeated, now)
-        elseif key ~= "g" then state:defer(holdPage, key, flags.shift, repeated, now)
+        elseif key ~= "g" then state:defer(holdPage, key, repeated, now)
         elseif not repeated then state:defer(jumpChord, flags.shift, now) end
     else
         local index = state.labels[event:getCharacters(true)]
@@ -274,9 +253,6 @@ local function activate()
         state.repeatDelay = math.min(2, math.max(0, eventtap.keyRepeatDelay()))
         local repeatInterval = eventtap.keyRepeatInterval()
         state.repeatGrace = math.min(1, math.max(0.25, 3 * repeatInterval))
-        state.pageRepeatInterval = repeatInterval > 0 and repeatInterval or fallbackRepeatInterval
-        state.pageDuration = pageDuration(pageTime, repeatInterval)
-        state.fastPageDuration = pageDuration(fastPageTime, repeatInterval)
         state.onClose = halt
         state.overlay = Overlay.new(context.displays, blue, white)
         state:run(function(checkpoint)
