@@ -339,11 +339,6 @@ export FZF_CTRL_R_OPTS="
   --color header:italic
   --header 'Press CTRL-Y to copy command into clipboard'"
 
-# rebind alt-c into ctrl+k
-export FZF_ALT_C_OPTS="
-  --walker-skip .git,node_modules,target
-  --preview 'tree -C {}'"
-
 ###################
 ## CUSTOM PROMPT ##
 ###################
