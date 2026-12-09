@@ -6,6 +6,7 @@ require("hs.eventtap")
 require("hs.keycodes")
 require("hs.image")
 require("hs.screen")
+require("hs.styledtext")
 require("hs.timer")
 require("hs.window")
 require("hs.logger")
@@ -172,6 +173,28 @@ local function text(value, x, y, w, h, size, color, alignment)
     }
 end
 
+local function appendPill(canvas, elements, label)
+    local bounds = label.frame
+    local insetX, insetY = 6, 2
+    local styled = hs.styledtext.new(label.text, { font = { name = label.textFont, size = label.textSize } })
+    local size = canvas:minimumTextSize(styled)
+    local w = math.min(bounds.w, math.max(bounds.h, math.ceil(size.w) + insetX * 2))
+    local x = bounds.x
+    if label.textAlignment == "right" then
+        x = x + bounds.w - w
+    elseif label.textAlignment == "center" then
+        x = x + (bounds.w - w) / 2
+    end
+    local radius = bounds.h / 2
+    table.insert(elements, { type = "rectangle", action = "fill", fillColor = { white = 0.08, alpha = 0.9 },
+        roundedRectRadii = { xRadius = radius, yRadius = radius },
+        frame = { x = x, y = bounds.y, w = w, h = bounds.h } })
+    label.frame = { x = x + insetX, y = bounds.y + insetY,
+        w = w - insetX * 2, h = bounds.h - insetY * 2 }
+    table.insert(elements, label)
+    return w
+end
+
 function Picker:draw()
     local session = self.session
     if not session or not session.snapshot or session.released then return end
@@ -192,19 +215,20 @@ function Picker:draw()
     end
     local name = session.snapshot.name
     local heading = session.allWindows and "All windows" or (width < 240 and name or "Workspace " .. name)
-    local showCount = not session.allWindows or width >= 160
-    local elements = {
-        { type = "rectangle", action = "fill", fillColor = { white = 0.08, alpha = 0.97 },
-            roundedRectRadii = { xRadius = 14, yRadius = 14 },
-            frame = { x = 0, y = 0, w = width, h = height } },
-        text(heading, padding, 7, width - (showCount and 80 or padding * 2), 18, 12),
-        text(width < 240 and "hjkl · Tab · Esc" or "hjkl / Tab to move · Esc to cancel",
-            padding, height - 17, width - padding * 2, 15, 10, { white = 0.6 }, "center"),
-    }
-    if showCount then
-        table.insert(elements, text(session.selected .. " / " .. #entries, width - 70, 7, 60, 18, 11,
-            { white = 0.65 }, "right"))
+    local elements = {}
+    local contentW = width - padding * 2
+    local headingW = contentW
+    local headerY, headerPillH = 4, headerH - 8
+    if not session.allWindows or width >= 160 then
+        local countW = appendPill(self.canvas, elements,
+            text(session.selected .. " / " .. #entries, width / 2, headerY, contentW / 2, headerPillH,
+                11, { white = 0.65 }, "right"))
+        headingW = headingW - countW - gap
     end
+    appendPill(self.canvas, elements, text(heading, padding, headerY, headingW, headerPillH, 12))
+    appendPill(self.canvas, elements,
+        text(width < 240 and "hjkl · Tab · Esc" or "hjkl / Tab to move · Esc to cancel",
+            padding, height - footerH + 2, contentW, footerH - 4, 10, { white = 0.6 }, "center"))
     for index = first, last do
         local entry = entries[index]
         local position = layout.positions[index]
