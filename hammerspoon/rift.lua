@@ -41,6 +41,7 @@ local generation = 0
 local jobs, tasks, timers = {}, {}, {}
 local current, history, stream, servers
 local closeWatcher, lastNativeFocus, closingNativeFocus
+local singleDisplay, centerTarget, centerTask, centerTimeout
 local nativeWindows, inputGuards = {}, {}
 local focusIntent, closeRevision = 0, 0
 local workspaceSnapshots = {}
@@ -630,8 +631,74 @@ local function restoreAfterClose(native)
     end)
 end
 
+-- The layout event arrives before macOS confirms focus. Center Rift's selected
+-- column then, without waiting for the history queue or another AX focus read.
+local function centerSelectedColumn()
+    local target = centerTarget
+    if not singleDisplay or not target or target.handled or centerTask or not stream then return end
+    local task
+    task = hs.task.new(riftCli, function(code, _, stderr)
+        if centerTask ~= task then return end
+        centerTask = nil
+        centerTimeout:stop(); centerTimeout = nil
+        if code ~= 0 then
+            target.handled = false
+            log.w("Early centering failed (" .. code .. "): " .. stderr)
+        end
+        if centerTarget ~= target then centerSelectedColumn() end
+    end, { "execute", "layout", "center-selection" })
+    if not task or not task:start() then
+        log.w("Cannot start early centering")
+        return
+    end
+    target.handled, centerTask = true, task
+    centerTimeout = hs.timer.doAfter(3, function() task:terminate() end)
+end
+
+local function observeLayout(event)
+    -- CenterSelection has no display argument; keep the focus-based fallback
+    -- when the event may have come from a different display than the command.
+    if not singleDisplay then return end
+    local layout = event.layout
+    local selected = layout and layout.selected_window
+    local previous = centerTarget
+    centerTarget = nil
+    if not selected or layout.mode ~= "scrolling" or not layout.is_active_workspace then return end
+    for _, id in ipairs(layout.floating_windows) do
+        if History.sameId(id, layout.focused_window) then return end
+    end
+    local root = layout.container_tree
+    for _, column in ipairs(root.children) do
+        for _, window in ipairs(column.children) do
+            if History.sameId(window.window_id, selected) then
+                if window.is_fullscreen or window.is_fullscreen_within_gaps then return end
+                local tile, frame = root.frame, column.frame
+                local offCenter = math.abs(frame.origin.x + frame.size.width / 2
+                    - tile.origin.x - tile.size.width / 2) > 1
+                if not offCenter or frame.size.width >= tile.size.width then
+                    centerTarget = { index = layout.workspace_id, id = selected, handled = true }
+                elseif previous and previous.index == layout.workspace_id and History.sameId(previous.id, selected) then
+                    -- If Rift clamps the frame, do not retry our own layout event.
+                    centerTarget = previous
+                else
+                    centerTarget = { index = layout.workspace_id, id = selected }
+                    centerSelectedColumn()
+                end
+                return
+            end
+        end
+    end
+end
+
 local function disconnect()
     generation = generation + 1
+    centerTarget = nil
+    if centerTimeout then centerTimeout:stop(); centerTimeout = nil end
+    if centerTask then
+        local task = centerTask
+        centerTask = nil
+        task:terminate()
+    end
     if expiry then expiry:stop(); expiry = nil end
     expiryQueued = nil
     if picker then picker:cancel("rift-disconnect") end
@@ -676,6 +743,9 @@ local function connect(pids)
                     if picker then picker:cancel("rift-workspace-changed") end
                     workspaceRevision = workspaceRevision + 1
                     workspaceRevisions[event.space_id] = (workspaceRevisions[event.space_id] or 0) + 1
+                    centerTarget = nil
+                elseif event.type == "layout_changed" then
+                    observeLayout(event)
                 end
                 if event.type == "workspace_changed" or event.type == "layout_changed" then
                     M.refreshIndicator()
@@ -696,7 +766,10 @@ local function connect(pids)
                                     for _, workspace in ipairs(workspaces) do
                                         if workspace.is_focused and workspace.layout_mode == "scrolling" then
                                             local window = nativeFocused(workspace.windows)
-                                            if window and not window.is_floating then
+                                            local early = singleDisplay and centerTarget
+                                            local handled = event.type ~= "windows_changed" and early and early.handled
+                                                and early.index == workspace.index and window and History.sameId(early.id, window.id)
+                                            if window and not window.is_floating and not handled then
                                                 cli({ "execute", "layout", "center-selection" })
                                             end
                                             break
@@ -1090,7 +1163,7 @@ local function currentScreenLayout()
         table.insert(screens, screen:getUUID() .. " " .. screen:fullFrame().string .. " " .. screen:frame().string)
     end
     table.sort(screens)
-    return table.concat(screens, "\n")
+    return table.concat(screens, "\n"), #screens == 1
 end
 
 function M.start()
@@ -1106,14 +1179,15 @@ function M.start()
         border:scheduleRefresh()
         requestRecovery()
     end
-    screenLayout = currentScreenLayout()
+    screenLayout, singleDisplay = currentScreenLayout()
     screenWatcher = hs.screen.watcher.new(function()
-        local layout = currentScreenLayout()
+        local layout, isSingleDisplay = currentScreenLayout()
         if layout == screenLayout then
             log.i("Ignored screen notification without a layout change")
             return
         end
-        screenLayout = layout
+        screenLayout, singleDisplay = layout, isSingleDisplay
+        centerTarget = nil
         displayChanged("screen-changed")
     end):start()
     spaceWatcher = hs.spaces.watcher.new(function() displayChanged("macos-space-changed") end):start()

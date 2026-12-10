@@ -124,9 +124,9 @@ alignment = "center"
 # 			(disrespects alignment setting above)
 # - "anchored": always align focused column according to `alignment`
 focus_navigation_style = "anchored"
-# the scrolling layout tends to function better without animations,
-# so you can disable them if you like
-# animate = false
+# Scrolling overrides the global animation setting. Avoid animating first to
+# Rift's edge alignment and then again to the centered position.
+animate = false
 
 [settings.layout.scrolling.gestures]
 # Enable horizontal scroll gestures to switch columns
