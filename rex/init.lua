@@ -49,6 +49,7 @@ leader(",", "client.tab.move.backward")
 leader("shift+r", "client.tab.rename")
 leader("w", "pane.go_to") -- tab/pane picker
 leader("b", "client.navigate.back") -- previous pane, across tabs and sessions
+leader("f", "client.navigate.forward")
 
 -- Sessions
 leader("shift+n", "session.new")
