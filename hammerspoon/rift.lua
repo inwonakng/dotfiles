@@ -631,24 +631,28 @@ local function restoreAfterClose(native)
     end)
 end
 
--- The layout event arrives before macOS confirms focus. Center Rift's selected
--- column then, without waiting for the history queue or another AX focus read.
+-- Center after the selected window arrives at Rift's first destination.
+-- Without WindowServer notifications, preserve the original early fallback.
 local function centerSelectedColumn()
     local target = centerTarget
-    if not singleDisplay or not target or target.handled or centerTask or not stream then return end
+    if not singleDisplay or not target or target.waiting or target.handled or centerTask or not stream then return end
+    target.centering = true
     local task
     task = hs.task.new(riftCli, function(code, _, stderr)
         if centerTask ~= task then return end
         centerTask = nil
         centerTimeout:stop(); centerTimeout = nil
         if code ~= 0 then
-            target.handled = false
+            target.handled, target.centering = false, false
+            if centerTarget == target and border then border:cancelPlacement() end
             log.w("Early centering failed (" .. code .. "): " .. stderr)
         end
         if centerTarget ~= target then centerSelectedColumn() end
     end, { "execute", "layout", "center-selection" })
     if not task or not task:start() then
-        log.w("Cannot start early centering")
+        target.centering = false
+        if border then border:cancelPlacement() end
+        log.w("Cannot start centering")
         return
     end
     target.handled, centerTask = true, task
@@ -663,44 +667,70 @@ local function observeLayout(event)
     local selected = layout and layout.selected_window
     local previous = centerTarget
     centerTarget = nil
-    if not selected or layout.mode ~= "scrolling" or not layout.is_active_workspace then return end
+    if not selected or layout.mode ~= "scrolling" or not layout.is_active_workspace then
+        if border then border:cancelPlacement() end
+        return
+    end
     for _, id in ipairs(layout.floating_windows) do
-        if History.sameId(id, layout.focused_window) then return end
+        if History.sameId(id, layout.focused_window) then
+            if border then border:cancelPlacement() end
+            return
+        end
     end
     local root = layout.container_tree
     for _, column in ipairs(root.children) do
         for _, window in ipairs(column.children) do
             if History.sameId(window.window_id, selected) then
-                if window.is_fullscreen or window.is_fullscreen_within_gaps then return end
-                -- Use the cached Rift-to-WindowServer mapping; the layout event
-                -- can precede the native focus notification by several frames.
-                if border then
-                    for _, snapshot in pairs(workspaceSnapshots) do
-                        local member = History.find(snapshot.windows, { id = selected })
-                        if member then border:expectFocus(member.window_server_id); break end
-                    end
+                if window.is_fullscreen or window.is_fullscreen_within_gaps then
+                    if border then border:cancelPlacement() end
+                    return
                 end
                 local tile, frame = root.frame, column.frame
-                local offCenter = math.abs(frame.origin.x + frame.size.width / 2
-                    - tile.origin.x - tile.size.width / 2) > 1
-                if not offCenter or frame.size.width >= tile.size.width then
-                    centerTarget = { index = layout.workspace_id, id = selected, handled = true }
-                elseif previous and previous.index == layout.workspace_id and History.sameId(previous.id, selected) then
-                    -- If Rift clamps the frame, do not retry our own layout event.
+                local needsCenter = frame.size.width < tile.size.width and math.abs(frame.origin.x
+                    + frame.size.width / 2 - tile.origin.x - tile.size.width / 2) > 1
+                local same = previous and previous.index == layout.workspace_id and History.sameId(previous.id, selected)
+                if same and ((needsCenter and (previous.waiting or previous.centering))
+                    or (not needsCenter and previous.final)) then
                     centerTarget = previous
+                    return
+                end
+                local id
+                for _, snapshot in pairs(workspaceSnapshots) do
+                    local member = History.find(snapshot.windows, { id = selected })
+                    if member then id = member.window_server_id; break end
+                end
+                local target = { index = layout.workspace_id, id = selected, final = not needsCenter,
+                    handled = not needsCenter }
+                centerTarget = target
+                if border and id and border.events.ready then
+                    local geometry = window.frame
+                    local rect = { x = geometry.origin.x, y = geometry.origin.y,
+                        w = geometry.size.width, h = geometry.size.height }
+                    target.waiting = needsCenter
+                    local landed
+                    if needsCenter then
+                        landed = function()
+                            if centerTarget ~= target then return end
+                            target.waiting = false
+                            centerSelectedColumn()
+                        end
+                    end
+                    border:expectPlacement(id, rect, landed)
                 else
-                    centerTarget = { index = layout.workspace_id, id = selected }
-                    centerSelectedColumn()
+                    if border then border:cancelPlacement() end
+                    if needsCenter then centerSelectedColumn() end
                 end
                 return
             end
         end
     end
+    if border then border:cancelPlacement() end
 end
 
 local function disconnect()
     generation = generation + 1
     centerTarget = nil
+    if border then border:cancelPlacement() end
     if centerTimeout then centerTimeout:stop(); centerTimeout = nil end
     if centerTask then
         local task = centerTask
@@ -752,6 +782,7 @@ local function connect(pids)
                     workspaceRevision = workspaceRevision + 1
                     workspaceRevisions[event.space_id] = (workspaceRevisions[event.space_id] or 0) + 1
                     centerTarget = nil
+                    if border then border:cancelPlacement() end
                 elseif event.type == "layout_changed" then
                     observeLayout(event)
                 end
@@ -775,7 +806,8 @@ local function connect(pids)
                                         if workspace.is_focused and workspace.layout_mode == "scrolling" then
                                             local window = nativeFocused(workspace.windows)
                                             local early = singleDisplay and centerTarget
-                                            local handled = event.type ~= "windows_changed" and early and early.handled
+                                            local handled = early and (early.waiting or early.centering
+                                                or (event.type ~= "windows_changed" and early.handled))
                                                 and early.index == workspace.index and window and History.sameId(early.id, window.id)
                                             if window and not window.is_floating and not handled then
                                                 cli({ "execute", "layout", "center-selection" })
@@ -1196,9 +1228,14 @@ function M.start()
         end
         screenLayout, singleDisplay = layout, isSingleDisplay
         centerTarget = nil
+        border:cancelPlacement()
         displayChanged("screen-changed")
     end):start()
-    spaceWatcher = hs.spaces.watcher.new(function() displayChanged("macos-space-changed") end):start()
+    spaceWatcher = hs.spaces.watcher.new(function()
+        centerTarget = nil
+        border:cancelPlacement()
+        displayChanged("macos-space-changed")
+    end):start()
     wakeWatcher = hs.caffeinate.watcher.new(function(event)
         if event == hs.caffeinate.watcher.systemDidWake
             or event == hs.caffeinate.watcher.screensDidWake then displayChanged("wake") end

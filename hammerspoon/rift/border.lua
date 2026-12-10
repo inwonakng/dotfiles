@@ -13,18 +13,7 @@ local Border = {}
 Border.__index = Border
 local width, radius = 2, 12 -- Points; radius is an approximation of native macOS corners.
 local inset = 1 -- Points left uncovered at the window edge (see header).
-local settleTime = 0.35
-
-local function now() return hs.timer.absoluteTime() / 1e9 end
-
-local function presentedFrame(id)
-    for _, entry in ipairs(hs.window.list()) do
-        if entry.kCGWindowNumber == id and entry.kCGWindowIsOnscreen then
-            local bounds = entry.kCGWindowBounds
-            return { x = bounds.X, y = bounds.Y, w = bounds.Width, h = bounds.Height }
-        end
-    end
-end
+local Events = require("rift.window-events")
 
 local function sameFrame(a, b, tolerance)
     return a and b and math.abs(a.x - b.x) <= tolerance and math.abs(a.y - b.y) <= tolerance
@@ -46,7 +35,9 @@ end
 function Border.new()
     local strips = {}
     for _, side in ipairs(sides) do strips[side] = newStrip() end
-    return setmetatable({ strips = strips }, Border)
+    local self = setmetatable({ strips = strips }, Border)
+    self.events = Events.new(function() self:scheduleRefresh() end)
+    return self
 end
 
 function Border:hide()
@@ -62,7 +53,6 @@ function Border:clear()
 end
 
 function Border:scheduleRefresh()
-    self.settleUntil = now() + settleTime
     if self.pending then return end
     self.pending = hs.timer.doAfter(0, function()
         self.pending = nil
@@ -70,21 +60,22 @@ function Border:scheduleRefresh()
     end)
 end
 
-function Border:expectFocus(id)
-    if id ~= self.expectedId and (id ~= self.windowId or self.expectedId) then
-        self.expectedId, self.focusUntil = id, now() + settleTime
-        self:hide()
-    end
+function Border:cancelPlacement()
+    if not self.placement then return end
+    self.placement = nil
+    self.placementExpiry:stop(); self.placementExpiry = nil
+    self.events:watch(self.windowId)
     self:scheduleRefresh()
 end
 
-function Border:waitForFrame()
+function Border:expectPlacement(id, target, landed)
+    self:cancelPlacement()
     self:hide()
-    if self.pending or now() >= self.settleUntil then return end
-    self.pending = hs.timer.doAfter(0.02, function()
-        self.pending = nil
-        self:refresh()
-    end)
+    self.placement = { id = id, frame = target, landed = landed }
+    -- Failure/cancellation only. This timer never sends a centering command.
+    self.placementExpiry = hs.timer.doAfter(1, function() self:cancelPlacement() end)
+    self.events:watch(self.windowId, id)
+    self:scheduleRefresh()
 end
 
 function Border:refresh()
@@ -92,16 +83,20 @@ function Border:refresh()
         if hs.eventtap.checkMouseButtons().left then return end
         self.dragging = nil
     end
+    local placement = self.placement
+    if placement and not self.events.ready then self:cancelPlacement(); placement = nil end
+    if placement and placement.landed and sameFrame(self.events.frames[placement.id], placement.frame, 2) then
+        local landed = placement.landed
+        -- Hold the outline until Rift publishes the final placement.
+        placement.frame, placement.landed = nil, nil
+        landed()
+    end
     local window = hs.window.focusedWindow()
     local id = window and window:id()
-    if self.expectedId then
-        if id ~= self.expectedId and now() < self.focusUntil then self:waitForFrame(); return end
-        self.expectedId = nil
-    end
-    -- Native focus remains authoritative. Rift can select a column before
-    -- macOS focuses it, but never draw on that selection until focus agrees.
+    -- Native focus remains authoritative; a Rift selection alone cannot show the outline.
     if not id or not window:isStandard() or not window:isVisible() or window:isFullScreen() then
         self:clear()
+        self.events:watch(nil, placement and placement.id)
         return
     end
     if self.windowId ~= id then
@@ -122,14 +117,22 @@ function Border:refresh()
         -- Observe geometry directly; window.filter coalesces it for 0.5 s.
         self.watcher:start({ events.windowMoved, events.windowResized, events.elementDestroyed })
     end
-    -- AX can report the requested position before WindowServer presents it.
-    -- Wait through that disagreement instead of drawing an outline ahead of it.
-    local native = window:frame()
-    local shown = presentedFrame(id)
-    if not shown or (now() < self.settleUntil and not sameFrame(shown, native, 1)) then
-        self:waitForFrame()
-        return
+    self.events:watch(id, placement and placement.id)
+    local shown
+    if self.events.ready then
+        shown = self.events.frames[id]
+    else
+        -- Degrade to native focus/move events if SkyLight is unavailable.
+        shown = window:frame()
     end
+    if placement then
+        if id ~= placement.id or placement.landed or not sameFrame(shown, placement.frame, 2) then
+            self:hide()
+            return
+        end
+        self:cancelPlacement()
+    end
+    if not shown then self:hide(); return end
     local frame = {
         x = shown.x + inset, y = shown.y + inset,
         w = shown.w - inset * 2, h = shown.h - inset * 2,
@@ -173,6 +176,7 @@ end
 
 function Border:start()
     if self.filter then return end
+    self.events:start()
     self.mouseUp = hs.eventtap.new({ hs.eventtap.event.types.leftMouseUp }, function()
         if self.dragging then
             self.dragging = nil
@@ -197,6 +201,8 @@ function Border:start()
 end
 
 function Border:delete()
+    self:cancelPlacement()
+    self.events:stop()
     if self.mouseUp then self.mouseUp:stop(); self.mouseUp = nil end
     if self.filter then self.filter:delete(); self.filter = nil end
     if self.pending then self.pending:stop(); self.pending = nil end
