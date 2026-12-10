@@ -86,3 +86,17 @@ leader("t", "client.mode.enter", { name = "transfer", once = true })
 rex.bind("transfer/b", "break_pane_to_session")
 rex.bind("transfer/w", "move_tab_to_session")
 rex.bind("transfer/p", "move_pane_to_tab")
+
+---------------------------------------------------------------------------
+-- Resume rules: after a server restart, rerun nvim launched through
+-- pixi/uv (project mode) so the LSP keeps the project's environment.
+-- Mirrors @resurrect-processes in ../tmux/tmux.conf.shared.
+-- Debug from the pane: rex block call -b "$REX_BLOCK" program_resume_records
+---------------------------------------------------------------------------
+
+for _, runner in ipairs({ "pixi", "uv" }) do
+  rex.set("resume.trust." .. runner .. "-nvim", {
+    command = { runner, "run", "nvim" },
+    detect = true,
+  })
+end
