@@ -37,6 +37,7 @@ leader("shift+[", "swap_pane", { direction = "previous" })
 leader("shift+]", "swap_pane", { direction = "next" })
 leader("z", "pane.zoom")
 leader("x", "pane.close")
+leader("d", "pane.minimize_floating") -- hide the focused popup; leader q/e/c brings it back
 leader("shift+e", "pane.balance")
 
 -- Tabs (tmux windows)
@@ -66,7 +67,7 @@ leader("q", "popup_scratch")
 leader("e", "popup_mc")
 leader("c", "popup_chat")
 
--- Resize mode (leader r): hjkl/arrows resize until Escape or C-c.
+-- Resize mode (leader r): hjkl/arrows resize until Escape, q or C-c.
 rex.mode("resize", { exclusive = true })
 leader("r", "client.mode.enter", { name = "resize" })
 for _, k in ipairs{
@@ -76,6 +77,7 @@ for _, k in ipairs{
   rex.bind("resize/" .. k[1], "pane.resize", { direction = k[2] })
 end
 rex.bind("resize/ctrl+c", "client.mode.exit")
+rex.bind("resize/q", "client.mode.exit")
 
 -- Transfer mode (leader t): b break pane, w move tab, p move pane.
 rex.mode("transfer", { exclusive = true })
