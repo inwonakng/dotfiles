@@ -13,6 +13,23 @@ local Border = {}
 Border.__index = Border
 local width, radius = 2, 12 -- Points; radius is an approximation of native macOS corners.
 local inset = 1 -- Points left uncovered at the window edge (see header).
+local settleTime = 0.35
+
+local function now() return hs.timer.absoluteTime() / 1e9 end
+
+local function presentedFrame(id)
+    for _, entry in ipairs(hs.window.list()) do
+        if entry.kCGWindowNumber == id and entry.kCGWindowIsOnscreen then
+            local bounds = entry.kCGWindowBounds
+            return { x = bounds.X, y = bounds.Y, w = bounds.Width, h = bounds.Height }
+        end
+    end
+end
+
+local function sameFrame(a, b, tolerance)
+    return a and b and math.abs(a.x - b.x) <= tolerance and math.abs(a.y - b.y) <= tolerance
+        and math.abs(a.w - b.w) <= tolerance and math.abs(a.h - b.h) <= tolerance
+end
 
 local sides = { "top", "bottom", "left", "right" }
 
@@ -33,6 +50,8 @@ function Border.new()
 end
 
 function Border:hide()
+    if not self.frame then return end
+    self.frame = nil
     for _, canvas in pairs(self.strips) do canvas:hide() end
 end
 
@@ -43,9 +62,26 @@ function Border:clear()
 end
 
 function Border:scheduleRefresh()
+    self.settleUntil = now() + settleTime
     if self.pending then return end
-    -- Let AX focus/visibility notifications finish before reading native focus.
     self.pending = hs.timer.doAfter(0, function()
+        self.pending = nil
+        self:refresh()
+    end)
+end
+
+function Border:expectFocus(id)
+    if id ~= self.expectedId and (id ~= self.windowId or self.expectedId) then
+        self.expectedId, self.focusUntil = id, now() + settleTime
+        self:hide()
+    end
+    self:scheduleRefresh()
+end
+
+function Border:waitForFrame()
+    self:hide()
+    if self.pending or now() >= self.settleUntil then return end
+    self.pending = hs.timer.doAfter(0.02, function()
         self.pending = nil
         self:refresh()
     end)
@@ -57,18 +93,14 @@ function Border:refresh()
         self.dragging = nil
     end
     local window = hs.window.focusedWindow()
-    -- Native focus is authoritative. window.filter's cached Space membership
-    -- can reject the focused window when Rift moves windows between workspaces.
-    if not window or not window:isStandard() or not window:isVisible() or window:isFullScreen() then
-        self:clear()
-        return
+    local id = window and window:id()
+    if self.expectedId then
+        if id ~= self.expectedId and now() < self.focusUntil then self:waitForFrame(); return end
+        self.expectedId = nil
     end
-    local native, id = window:frame(), window:id()
-    local frame = {
-        x = native.x + inset, y = native.y + inset,
-        w = native.w - inset * 2, h = native.h - inset * 2,
-    }
-    if not id or frame.w <= width * 2 or frame.h <= width * 2 then
+    -- Native focus remains authoritative. Rift can select a column before
+    -- macOS focuses it, but never draw on that selection until focus agrees.
+    if not id or not window:isStandard() or not window:isVisible() or window:isFullScreen() then
         self:clear()
         return
     end
@@ -90,6 +122,21 @@ function Border:refresh()
         -- Observe geometry directly; window.filter coalesces it for 0.5 s.
         self.watcher:start({ events.windowMoved, events.windowResized, events.elementDestroyed })
     end
+    -- AX can report the requested position before WindowServer presents it.
+    -- Wait through that disagreement instead of drawing an outline ahead of it.
+    local native = window:frame()
+    local shown = presentedFrame(id)
+    if not shown or (now() < self.settleUntil and not sameFrame(shown, native, 1)) then
+        self:waitForFrame()
+        return
+    end
+    local frame = {
+        x = shown.x + inset, y = shown.y + inset,
+        w = shown.w - inset * 2, h = shown.h - inset * 2,
+    }
+    if frame.w <= width * 2 or frame.h <= width * 2 then self:hide(); return end
+    if sameFrame(self.frame, frame, 0) then return end
+    self.frame = frame
     -- Top and bottom strips are tall enough to contain the rounded corners;
     -- side strips cover only the straight edges between them.
     local corner = math.min(radius, math.floor(frame.h / 2))
@@ -146,7 +193,7 @@ function Border:start()
             or event == events.windowDestroyed) then self:clear() end
         self:scheduleRefresh()
     end)
-    self:refresh()
+    self:scheduleRefresh()
 end
 
 function Border:delete()

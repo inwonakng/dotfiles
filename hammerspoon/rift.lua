@@ -672,6 +672,14 @@ local function observeLayout(event)
         for _, window in ipairs(column.children) do
             if History.sameId(window.window_id, selected) then
                 if window.is_fullscreen or window.is_fullscreen_within_gaps then return end
+                -- Use the cached Rift-to-WindowServer mapping; the layout event
+                -- can precede the native focus notification by several frames.
+                if border then
+                    for _, snapshot in pairs(workspaceSnapshots) do
+                        local member = History.find(snapshot.windows, { id = selected })
+                        if member then border:expectFocus(member.window_server_id); break end
+                    end
+                end
                 local tile, frame = root.frame, column.frame
                 local offCenter = math.abs(frame.origin.x + frame.size.width / 2
                     - tile.origin.x - tile.size.width / 2) > 1
