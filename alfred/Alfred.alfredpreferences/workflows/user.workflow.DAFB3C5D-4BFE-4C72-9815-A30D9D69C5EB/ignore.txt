@@ -1,0 +1,5 @@
+# Folders hidden from fuzzynav results (listing and fuzzy search).
+# One path per line, absolute or starting with ~/. Blank lines and lines starting with # are skipped.
+# Typing a path inside an ignored folder still searches it.
+~/Documents/Klei
+~/miniconda3

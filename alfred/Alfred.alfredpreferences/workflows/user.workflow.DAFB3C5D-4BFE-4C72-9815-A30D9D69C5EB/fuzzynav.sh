@@ -63,6 +63,25 @@ case "$query" in
   .* | */.*) fd_args+=(--hidden) ;;
 esac
 
+# Exclude folders listed in ignore.txt that lie below the search root. Each one
+# becomes a root-anchored fd glob, with glob metacharacters escaped.
+ignore_file="$(dirname "$0")/ignore.txt"
+if [ -f "$ignore_file" ]; then
+  while IFS= read -r entry || [ -n "$entry" ]; do
+    entry="$(printf '%s' "$entry" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    case "$entry" in "" | "#"*) continue ;; esac
+    [ "$entry" = "~" ] && entry="~/"
+    entry="$(expand "$entry")"
+    entry="${entry%/}"
+    case "$entry" in
+      "${base_abs}"?*) ;;
+      *) continue ;;
+    esac
+    rel="$(printf '%s' "${entry#"$base_abs"}" | sed 's/[][*?{}\\]/\\&/g')"
+    fd_args+=(--exclude "/$rel")
+  done <"$ignore_file"
+fi
+
 # fd marks folders with a trailing "/"; strip it so fzf's path scheme scores the
 # folder name as the basename, and re-add it afterwards for the (few) kept results.
 if [ -z "$query" ]; then

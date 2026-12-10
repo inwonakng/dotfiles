@@ -294,7 +294,9 @@
 
 Enter: open file / enter folder. Tab: autocomplete. Cmd+Enter: reveal in Finder. Alt+Enter: open (also for folders). Start the query with . to include hidden files.
 
-Variables: max_depth (fd recursion depth), max_results.</string>
+Variables: max_depth (fd recursion depth), max_results.
+
+Ignored folders: list paths (one per line, ~/ allowed) in ignore.txt in the workflow folder.</string>
 	<key>uidata</key>
 	<dict>
 		<key>487BBE96-D653-4A53-BBDF-EFB4B72ECD24</key>
