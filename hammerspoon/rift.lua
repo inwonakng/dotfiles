@@ -9,6 +9,7 @@ require("hs.logger")
 require("hs.window")
 require("hs.window.filter")
 require("hs.eventtap")
+require("hs.screen")
 require("hs.screen.watcher")
 require("hs.spaces.watcher")
 require("hs.caffeinate.watcher")
@@ -45,7 +46,7 @@ local focusIntent, closeRevision = 0, 0
 local workspaceSnapshots = {}
 local heartbeat, recoveryTimer, recoveryQueued, wakeWatcher
 local expiry, expiryQueued, persistTimer, cacheDirty
-local indicator, indicatorPending, screenWatcher, spaceWatcher, picker, border
+local indicator, indicatorPending, screenWatcher, screenLayout, spaceWatcher, picker, border
 local lastError
 local workspaceRevision = 0
 local workspaceRevisions = {} -- History queries are independent across native Spaces.
@@ -1082,6 +1083,16 @@ local function selectPicker(entry, snapshot)
     end)
 end
 
+-- Display identity, resolution, and usable area (menu bar and Dock).
+local function currentScreenLayout()
+    local screens = {}
+    for _, screen in ipairs(hs.screen.allScreens()) do
+        table.insert(screens, screen:getUUID() .. " " .. screen:fullFrame().string .. " " .. screen:frame().string)
+    end
+    table.sort(screens)
+    return table.concat(screens, "\n")
+end
+
 function M.start()
     if running then return end
     indicator = Indicator.new()
@@ -1095,7 +1106,16 @@ function M.start()
         border:scheduleRefresh()
         requestRecovery()
     end
-    screenWatcher = hs.screen.watcher.new(function() displayChanged("screen-changed") end):start()
+    screenLayout = currentScreenLayout()
+    screenWatcher = hs.screen.watcher.new(function()
+        local layout = currentScreenLayout()
+        if layout == screenLayout then
+            log.i("Ignored screen notification without a layout change")
+            return
+        end
+        screenLayout = layout
+        displayChanged("screen-changed")
+    end):start()
     spaceWatcher = hs.spaces.watcher.new(function() displayChanged("macos-space-changed") end):start()
     wakeWatcher = hs.caffeinate.watcher.new(function(event)
         if event == hs.caffeinate.watcher.systemDidWake
@@ -1113,6 +1133,7 @@ function M.stop()
     if border then border:delete(); border = nil end
     disconnect()
     if screenWatcher then screenWatcher:stop(); screenWatcher = nil end
+    screenLayout = nil
     if spaceWatcher then spaceWatcher:stop(); spaceWatcher = nil end
     if wakeWatcher then wakeWatcher:stop(); wakeWatcher = nil end
     if indicator then indicator:delete(); indicator = nil end
