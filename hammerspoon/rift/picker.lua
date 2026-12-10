@@ -146,7 +146,15 @@ function Picker:remember(id, image)
     end
 end
 
-function Picker:cancel()
+local function elapsedMs(session)
+    return (hs.timer.absoluteTime() - session.openedAt) / 1e6
+end
+
+function Picker:cancel(reason)
+    if self.session then
+        log.i(("closed reason=%s visible=%s elapsed=%.0fms"):format(reason,
+            tostring(self.canvas ~= nil), elapsedMs(self.session)))
+    end
     self.session = nil
     if self.keys then self.keys:stop(); self.keys = nil end
     if self.release then self.release:stop(); self.release = nil end
@@ -154,14 +162,18 @@ function Picker:cancel()
     if self.canvas then self.canvas:delete(); self.canvas = nil end
 end
 
-function Picker:finish()
+function Picker:finish(reason)
     local session = self.session
     if not session then return end
     -- A quick Cmd-Tab can finish before the asynchronous Rift query returns.
     -- Retain the cycle count, but never flash the overlay after Command is up.
-    if not session.snapshot then session.released = true; return end
+    if not session.snapshot then
+        session.released = true
+        session.releaseReason = session.releaseReason or reason
+        return
+    end
     local entry = session.snapshot.entries[session.selected]
-    self:cancel()
+    self:cancel(session.releaseReason or reason)
     if entry then self.select(entry, session.snapshot) end
 end
 
@@ -326,44 +338,50 @@ end
 
 function Picker:step(direction, allWindows)
     local session = self.session
-    if session and session.released then self:cancel(); session = nil end
-    if session then self:navigate(direction, 0); return end
-    session = { direction = direction, moves = {}, allWindows = allWindows }
+    if session and session.released then self:cancel("new-chord-before-snapshot"); session = nil end
+    if session then
+        if not session.snapshot then log.i("Tab intercepted while waiting for Rift") end
+        self:navigate(direction, 0)
+        return
+    end
+    session = { direction = direction, moves = {}, allWindows = allWindows, openedAt = hs.timer.absoluteTime() }
     self.session = session
+    log.i("Tab intercepted scope=" .. (allWindows and "global" or "workspace"))
     local types = hs.eventtap.event.types
     self.keys = hs.eventtap.new({ types.keyDown, types.flagsChanged,
         types.leftMouseDown, types.rightMouseDown, types.otherMouseDown }, function(event)
         if event:getType() == types.flagsChanged then
-            if not event:getFlags().cmd then self:finish() end
+            if not event:getFlags().cmd then self:finish("command-release-event") end
         elseif event:getType() == types.keyDown then
             local code = event:getKeyCode()
-            if code == hs.keycodes.map.escape then self:cancel(); return true end
+            if code == hs.keycodes.map.escape then self:cancel("escape"); return true end
             local flags = event:getFlags()
             -- The persistent shortcut tap owns navigation, including key-up
             -- suppression. Leave those events for it rather than cancelling.
             if code ~= hs.keycodes.map.tab
                 and not (navigation[code] and navigationModifiers(flags, session.allWindows)) then
-                self:cancel()
+                self:cancel("other-key")
             end
         else
-            self:cancel()
+            self:cancel("mouse-down")
         end
         return false
     end):start()
     if not self.keys:isEnabled() then
-        self:cancel()
+        self:cancel("session-tap-start-failed")
         log.e("Cannot monitor picker input; check Hammerspoon Accessibility permission")
         return
     end
     -- Also detect Command release if macOS drops a flagsChanged event. Stop
     -- instead of stealing focus if the input tap itself becomes unavailable.
     self.release = hs.timer.doEvery(0.02, function()
-        if not self.keys:isEnabled() then self:cancel(); return end
-        if not hs.eventtap.checkKeyboardModifiers().cmd then self:finish() end
+        if not self.keys:isEnabled() then self:cancel("session-tap-disabled"); return end
+        if not hs.eventtap.checkKeyboardModifiers().cmd then self:finish("command-release-poll") end
     end)
-    self.request(session.allWindows, function(snapshot)
+    self.request(session.allWindows, function(snapshot, reason)
         if self.session ~= session then return end
-        if not snapshot or #snapshot.entries == 0 then self:cancel(); return end
+        if not snapshot then self:cancel(reason); return end
+        if #snapshot.entries == 0 then self:cancel("no-windows"); return end
         session.snapshot = snapshot
         for _, entry in ipairs(snapshot.entries) do
             local cached = self.previews[entry.window.window_server_id]
@@ -378,9 +396,10 @@ function Picker:step(direction, allWindows)
         for _, move in ipairs(session.moves) do moveSelection(session, move[1], move[2]) end
         session.moves = nil
         if session.released or not hs.eventtap.checkKeyboardModifiers().cmd then
-            self:finish()
+            self:finish("command-up-at-snapshot")
         else
             self:draw()
+            log.i(("shown elapsed=%.0fms"):format(elapsedMs(session)))
             self:captureNext()
         end
     end)
@@ -424,7 +443,7 @@ function Picker:start()
 end
 
 function Picker:stop()
-    self:cancel()
+    self:cancel("picker-stop")
     if self.shortcut then self.shortcut:stop(); self.shortcut = nil end
     self.pressed = {}
     self.previews, self.cached = {}, 0

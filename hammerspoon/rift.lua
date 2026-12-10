@@ -633,7 +633,7 @@ local function disconnect()
     generation = generation + 1
     if expiry then expiry:stop(); expiry = nil end
     expiryQueued = nil
-    if picker then picker:cancel() end
+    if picker then picker:cancel("rift-disconnect") end
     indicatorPending = nil
     if indicator then indicator:clear() end
     if stream then stream:terminate(); stream = nil end
@@ -654,7 +654,7 @@ local function connect(pids)
         if token ~= generation then return end
         stream = nil
         indicator:clear()
-        if picker then picker:cancel() end
+        if picker then picker:cancel("rift-stream-ended") end
         if running then
             log.w("Rift event stream ended (" .. code .. "): " .. stderr)
             requestRecovery()
@@ -672,7 +672,7 @@ local function connect(pids)
             if type(event) == "table" then
                 -- Observe switches immediately, not after a yielding focus action.
                 if event.type == "workspace_changed" then
-                    if picker then picker:cancel() end
+                    if picker then picker:cancel("rift-workspace-changed") end
                     workspaceRevision = workspaceRevision + 1
                     workspaceRevisions[event.space_id] = (workspaceRevisions[event.space_id] or 0) + 1
                 end
@@ -928,10 +928,10 @@ local function requestPicker(allWindows, done)
     local intent, revision, token = focusIntent, workspaceRevision, generation
     local initial, initialApp = focusedId(), frontmostPid()
     enqueue(function()
-        local ok, snapshot = pcall(function()
-            if not stream then return end
+        local ok, snapshot, reason = pcall(function()
+            if not stream then return nil, "rift-not-connected" end
             local active = pickerActive(query("workspaces"))
-            if not active and not allWindows then return end
+            if not active and not allWindows then return nil, "no-active-workspace" end
             local workspaces
             if allWindows then
                 local activeId = active and active.id
@@ -945,8 +945,10 @@ local function requestPicker(allWindows, done)
                     return a.display.space < b.display.space
                 end)
             end
-            if intent ~= focusIntent or revision ~= workspaceRevision or token ~= generation
-                or focusedId() ~= initial or frontmostPid() ~= initialApp then return end
+            if intent ~= focusIntent then return nil, "new-focus-intent" end
+            if revision ~= workspaceRevision then return nil, "workspace-changed-during-query" end
+            if token ~= generation then return nil, "rift-reconnected-during-query" end
+            if focusedId() ~= initial or frontmostPid() ~= initialApp then return nil, "focus-changed-during-query" end
             local entries, seen, icons = {}, {}, {}
             local function add(window, workspace)
                 if not pickerEligible(window, allWindows) or seen[window.window_server_id] then return end
@@ -980,7 +982,7 @@ local function requestPicker(allWindows, done)
                     or (#entries > 0 and entries[1].window == focused)),
                 intent = intent, revision = revision, generation = token, initial = initial, initialApp = initialApp }
         end)
-        done(ok and snapshot or nil)
+        done(ok and snapshot or nil, not ok and "snapshot-query-error" or reason)
         if not ok then error(snapshot) end
     end)
 end
@@ -1088,16 +1090,16 @@ function M.start()
     running = true
     picker:start()
     border:start()
-    local function displayChanged()
-        picker:cancel()
+    local function displayChanged(reason)
+        picker:cancel(reason)
         border:scheduleRefresh()
         requestRecovery()
     end
-    screenWatcher = hs.screen.watcher.new(displayChanged):start()
-    spaceWatcher = hs.spaces.watcher.new(displayChanged):start()
+    screenWatcher = hs.screen.watcher.new(function() displayChanged("screen-changed") end):start()
+    spaceWatcher = hs.spaces.watcher.new(function() displayChanged("macos-space-changed") end):start()
     wakeWatcher = hs.caffeinate.watcher.new(function(event)
         if event == hs.caffeinate.watcher.systemDidWake
-            or event == hs.caffeinate.watcher.screensDidWake then displayChanged() end
+            or event == hs.caffeinate.watcher.screensDidWake then displayChanged("wake") end
     end):start()
     enqueue(checkServer)
     -- Mach subscriptions can outlive Rift. Keep a slow safety check, while
