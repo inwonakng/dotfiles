@@ -76,54 +76,72 @@ local function shell_block(opts, label)
 end
 
 ---------------------------------------------------------------------------
--- Popups: one floating, labelled terminal per session, toggled from any tab.
--- Replaces toggle-popup-{scratch,mc,chat}.sh. Unlike the tmux version, each
--- Rex session has its own instance.
+-- Popups (replaces toggle-popup-{scratch,mc}.sh): one floating, labelled
+-- terminal per Rex session. Hiding detaches it from every tab, so it keeps
+-- running without a minimized capsule and survives closing the tab it was
+-- shown in. Showing places it over the current tab.
 ---------------------------------------------------------------------------
 
 local POPUP_BOUNDS = { 0.1, 0.075, 0.8, 0.85 } -- tmux popup was 80% x 85%
+local POPUP_PREFIX = "popup-"
+
+local function find_block(sid, pred)
+  for _, b in ipairs(call("session.list_blocks", { session_id = sid }).blocks or {}) do
+    if pred(b) then return b end
+  end
+end
+
+local function hide_popup(sid, block_id)
+  call("session.detach_block", { session_id = sid, block_id = block_id })
+end
+
+-- Float a detached or elsewhere-placed block over window w.
+local function show_popup(sid, w, ctx, block_id)
+  -- float_block needs the block in the tiled layout first, so dock it beside
+  -- a tiled pane: the focused one if it is tiled, else the first one.
+  local tiled = (w.layers or {})[1]
+  local anchor
+  for _, b in ipairs(tiled and tiled.blocks or {}) do
+    if b.block_id == ctx.block_id or not anchor then anchor = b.block_id end
+  end
+  if not anchor then error("this tab has no tiled pane to show the popup over", 0) end
+  call("session.move_block", { session_id = sid, block_id = block_id, anchor_block_id = anchor })
+  call("session.float_block", { session_id = sid, block_id = block_id, bounds = POPUP_BOUNDS })
+  call("session.focus_block", { session_id = sid, block_id = block_id })
+end
 
 local function toggle_popup(ctx, name, command)
   local sid = ctx.session_id
-  local label = "popup-" .. name
+  local label = POPUP_PREFIX .. name
   local v = view(sid)
   local cur = current_window(v, ctx)
-  local w, layer, b = locate(v, function(blk) return blk.label == label end)
+  if not cur then error("no current tab", 0) end
+  local b = find_block(sid, function(blk) return blk.label == label end)
 
   if not b then
     local opts = { cwd = block_cwd(ctx) }
     if command then opts.command = command end
     call("session.new_layer", {
       session_id = sid,
-      window_id = cur and cur.window_id,
+      window_id = cur.window_id,
       bounds = POPUP_BOUNDS,
       focus = true,
       layout = shell_block(opts, label),
     })
-    return
-  end
-
-  local id = b.block_id
-  if cur and w.window_id ~= cur.window_id then
-    -- Bring it to this tab: dock it beside the focused pane, then float it.
-    call("session.move_block", { session_id = sid, block_id = id, anchor_block_id = ctx.block_id })
-    call("session.float_block", { session_id = sid, block_id = id, bounds = POPUP_BOUNDS })
-    call("session.focus_block", { session_id = sid, block_id = id })
-  elseif layer.kind ~= "floating" then
-    call("session.focus_block", { session_id = sid, block_id = id })
-  elseif layer.state ~= "minimized" and w.focused_block_id == id then
-    call("session.set_layer_state", { session_id = sid, layer_id = layer.layer_id, state = "minimized" })
+  elseif b.placement == "placed" and b.window_id == cur.window_id then
+    if cur.focused_block_id == b.block_id then
+      hide_popup(sid, b.block_id)
+    else
+      call("session.focus_block", { session_id = sid, block_id = b.block_id })
+    end
   else
-    call("session.set_layer_state", {
-      session_id = sid, layer_id = layer.layer_id, state = "normal", focus = true,
-    })
+    show_popup(sid, cur, ctx, b.block_id)
   end
 end
 
 for _, p in ipairs{
   { "scratch", "Scratch Shell", nil },
   { "mc", "Midnight Commander", { "mc" } },
-  { "chat", "IRC (irssi)", { "irssi" } },
 } do
   local name, title, command = p[1], p[2], p[3]
   rex.action{
@@ -133,6 +151,53 @@ for _, p in ipairs{
     run = function(ctx) toggle_popup(ctx, name, command) end,
   }
 end
+
+-- Hide the focused popup; on any other floating pane, minimize it.
+rex.action{
+  name = "popup_hide",
+  title = "Hide Popup",
+  category = "Dotfiles",
+  run = function(ctx)
+    local b = ctx.block_id and find_block(ctx.session_id, by_id(ctx.block_id))
+    if b and b.label:sub(1, #POPUP_PREFIX) == POPUP_PREFIX then
+      hide_popup(ctx.session_id, b.block_id)
+    else
+      rex.client.queue("pane.minimize_floating")
+    end
+  end,
+}
+
+---------------------------------------------------------------------------
+-- Chat (replaces toggle-popup-chat.sh): a dedicated "chat" session running
+-- irssi. Toggling jumps there, or back to where you were.
+---------------------------------------------------------------------------
+
+local CHAT_LABEL = "chat"
+
+rex.action{
+  name = "chat_session",
+  title = "Toggle Chat Session",
+  category = "Dotfiles",
+  run = function(ctx)
+    local chat
+    for _, s in ipairs(call("session.list", {}).sessions or {}) do
+      if s.label == CHAT_LABEL then chat = s.session_id end
+    end
+    if chat and chat == ctx.session_id then
+      rex.client.queue("client.navigate.back")
+      return
+    end
+    if not chat then
+      chat = call("session.create", {
+        label = CHAT_LABEL,
+        initial_windows = {
+          { window_label = "irssi", layout = shell_block({ command = { "irssi" } }) },
+        },
+      }).session_id
+    end
+    rex.client.queue("session.select", { session_id = chat })
+  end,
+}
 
 ---------------------------------------------------------------------------
 -- Scrollback in $EDITOR (replaces edit-in-vim.sh). Opens a new tab.

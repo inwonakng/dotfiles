@@ -37,7 +37,7 @@ leader("shift+[", "swap_pane", { direction = "previous" })
 leader("shift+]", "swap_pane", { direction = "next" })
 leader("z", "pane.zoom")
 leader("x", "pane.close")
-leader("d", "pane.minimize_floating") -- hide the focused popup; leader q/e/c brings it back
+leader("d", "popup_hide") -- hide the focused popup; leader q/e brings it back
 leader("shift+e", "pane.balance")
 
 -- Tabs (tmux windows)
@@ -62,10 +62,10 @@ leader("v", "pane.copy_mode.enter")
 leader("shift+p", "pane.paste")
 leader("shift+v", "edit_scrollback")
 
--- Popups
+-- Popups and chat
 leader("q", "popup_scratch")
 leader("e", "popup_mc")
-leader("c", "popup_chat")
+leader("c", "chat_session") -- jump to the chat session, or back
 
 -- Resize mode (leader r): hjkl/arrows resize until Escape, q or C-c.
 rex.mode("resize", { exclusive = true })
