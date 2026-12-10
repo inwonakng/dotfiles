@@ -1,0 +1,8 @@
+-- Rex configuration (read by the Rex server).
+-- Symlinked to ~/.config/rex by scripts/setup/local.sh.
+-- Apply changes with `rex config reload`; validate with `rex config check`.
+--
+-- Visual settings (font, theme, cursor, ...) are app settings that Rex does
+-- not read from this file yet. They are applied by `bash apply-settings.sh`.
+--
+-- Docs: https://www.superlogical.com/rex/docs/customize/config
