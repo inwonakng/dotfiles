@@ -200,7 +200,7 @@ rex.action{
 }
 
 ---------------------------------------------------------------------------
--- Scrollback in $EDITOR (replaces edit-in-vim.sh). Opens a new tab.
+-- Scrollback in $EDITOR (replaces edit-in-vim.sh). Opens a near-full-window popup.
 ---------------------------------------------------------------------------
 
 rex.action{
@@ -210,6 +210,8 @@ rex.action{
   run = function(ctx)
     local sid, bid = ctx.session_id, ctx.block_id
     if not bid then error("no focused pane", 0) end
+    local cur = current_window(view(sid), ctx)
+    if not cur then error("no current tab", 0) end
     local max = 983040
     local r = block_method(sid, bid, "format", {
       format = "text", unwrap = true, trim = true, max_bytes = max,
@@ -233,13 +235,15 @@ rex.action{
 
     -- EDITOR comes from interactive shell config, so read it with bash -i.
     local script = '"${EDITOR:-nvim}" "+normal G$" "$1"; rm -f "$1" "$2"'
-    call("session.new_window", {
+    call("session.new_layer", {
       session_id = sid,
-      window_label = "scrollback",
+      window_id = cur.window_id,
+      bounds = { 0.025, 0.025, 0.95, 0.95 },
+      focus = true,
       layout = shell_block({
         command = { "bash", "-ic", script, "bash", path, base },
         cwd = block_cwd(ctx),
-      }),
+      }, "scrollback"),
     })
   end,
 }
