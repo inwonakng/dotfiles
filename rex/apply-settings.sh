@@ -53,6 +53,7 @@ echo "interface"
 # Rex has no tab-height setting; keep the tab bar visible but as slim as possible.
 set_ client.setting.interface.toolbar.auto_hide_toolbar value=always_show
 set_ client.setting.interface.panes.density value=compact
+set_ client.setting.interface.panes.headers value=hidden
 set_ client.setting.interface.tabs.count value=0
 
 echo "done"
