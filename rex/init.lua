@@ -6,3 +6,80 @@
 -- not read from this file yet. They are applied by `bash apply-settings.sh`.
 --
 -- Docs: https://www.superlogical.com/rex/docs/customize/config
+
+require("helpers") -- custom actions ported from ../tmux/scripts
+
+---------------------------------------------------------------------------
+-- Leader key, mirroring the tmux prefix (C-w) in ../tmux/tmux.conf.shared.
+-- C-w enters the one-shot "leader" mode; the next key runs one action.
+-- Exclusive: keys the mode doesn't bind do nothing instead of reaching the
+-- shell. Escape cancels.
+---------------------------------------------------------------------------
+
+rex.mode("leader", { exclusive = true })
+rex.bind("ctrl+w", "client.mode.enter", { name = "leader", once = true })
+
+local function leader(key, action, args)
+  rex.bind("leader/" .. key, action, args)
+end
+
+-- C-w C-w sends C-w to the terminal (tmux send-prefix).
+leader("ctrl+w", "pane.send_key", { key = "ctrl+w" })
+leader("shift+;", "client.palette.toggle") -- like tmux's ':' prompt
+
+-- Panes
+leader("[Backslash]", "pane.split", { direction = "right" })
+leader("-", "pane.split", { direction = "down" })
+for key, dir in pairs{ h = "left", j = "down", k = "up", l = "right" } do
+  leader(key, "pane.focus", { direction = dir })
+end
+leader("shift+[", "swap_pane", { direction = "previous" })
+leader("shift+]", "swap_pane", { direction = "next" })
+leader("z", "pane.zoom")
+leader("x", "pane.close")
+leader("shift+e", "pane.balance")
+
+-- Tabs (tmux windows)
+leader("n", "client.tab.new")
+leader("]", "client.tab.next")
+leader("[", "client.tab.previous")
+leader(".", "client.tab.move.forward")
+leader(",", "client.tab.move.backward")
+leader("shift+r", "client.tab.rename")
+leader("w", "pane.go_to") -- tab/pane picker
+leader("b", "client.navigate.back") -- previous pane, across tabs and sessions
+
+-- Sessions
+leader("shift+n", "session.new")
+leader("ctrl+n", "session.next")
+leader("ctrl+p", "session.previous")
+leader("shift+s", "session.rename")
+leader("s", "session.switch")
+
+-- Copy, paste, scrollback
+leader("v", "pane.copy_mode.enter")
+leader("shift+p", "pane.paste")
+leader("shift+v", "edit_scrollback")
+
+-- Popups
+leader("q", "popup_scratch")
+leader("e", "popup_mc")
+leader("c", "popup_chat")
+
+-- Resize mode (leader r): hjkl/arrows resize until Escape or C-c.
+rex.mode("resize", { exclusive = true })
+leader("r", "client.mode.enter", { name = "resize" })
+for _, k in ipairs{
+  { "h", "left" }, { "j", "down" }, { "k", "up" }, { "l", "right" },
+  { "left", "left" }, { "down", "down" }, { "up", "up" }, { "right", "right" },
+} do
+  rex.bind("resize/" .. k[1], "pane.resize", { direction = k[2] })
+end
+rex.bind("resize/ctrl+c", "client.mode.exit")
+
+-- Transfer mode (leader t): b break pane, w move tab, p move pane.
+rex.mode("transfer", { exclusive = true })
+leader("t", "client.mode.enter", { name = "transfer", once = true })
+rex.bind("transfer/b", "break_pane_to_session")
+rex.bind("transfer/w", "move_tab_to_session")
+rex.bind("transfer/p", "move_pane_to_tab")
