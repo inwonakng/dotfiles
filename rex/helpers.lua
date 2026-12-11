@@ -201,7 +201,26 @@ rex.action{
 
 ---------------------------------------------------------------------------
 -- Scrollback in $EDITOR (replaces edit-in-vim.sh). Opens a near-full-window popup.
+-- This Lua runs on the client's machine, but the popup runs on the session's
+-- server, so the popup captures the scrollback itself into a file on its own
+-- machine. That works the same for local and remote sessions.
 ---------------------------------------------------------------------------
+
+-- Runs in the popup as: bash -ic SCRIPT bash SESSION_ID BLOCK_ID.
+-- bash -i so EDITOR and PATH come from the interactive shell config.
+-- .sh: same highlighting as the tmux helper.
+local SCROLLBACK_SCRIPT = [[
+rex=$(command -v rex) || rex=~/.local/bin/rex
+[ -x "$rex" ] || rex="/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+dir=$(mktemp -d) || exit 1
+trap 'rm -rf "$dir"' EXIT
+file="$dir/scrollback.sh"
+if ! "$rex" capture -s "$1" -b "$2" --unwrap --trim >"$file"; then
+  read -rp "Could not capture the scrollback. Press Enter to close."
+  exit 1
+fi
+"${EDITOR:-nvim}" "+normal G$" "$file"
+]]
 
 rex.action{
   name = "edit_scrollback",
@@ -212,36 +231,13 @@ rex.action{
     if not bid then error("no focused pane", 0) end
     local cur = current_window(view(sid), ctx)
     if not cur then error("no current tab", 0) end
-    local max = 983040
-    local r = block_method(sid, bid, "format", {
-      format = "text", unwrap = true, trim = true, max_bytes = max,
-    })
-    local parts = { r.content or "" }
-    local offset = #parts[1]
-    local id = r.id
-    while id do
-      local more = block_method(sid, bid, "blob_read", { id = id, offset = offset, max_bytes = max })
-      local data = more.data or ""
-      table.insert(parts, data)
-      offset = offset + #data
-      if more.eof or data == "" then break end
-    end
-
-    local base = os.tmpname()
-    local path = base .. ".sh" -- .sh: same highlighting as the tmux helper
-    local f = assert(io.open(path, "w"))
-    f:write(table.concat(parts))
-    f:close()
-
-    -- EDITOR comes from interactive shell config, so read it with bash -i.
-    local script = '"${EDITOR:-nvim}" "+normal G$" "$1"; rm -f "$1" "$2"'
     call("session.new_layer", {
       session_id = sid,
       window_id = cur.window_id,
       bounds = { 0.025, 0.025, 0.95, 0.95 },
       focus = true,
       layout = shell_block({
-        command = { "bash", "-ic", script, "bash", path, base },
+        command = { "bash", "-ic", SCROLLBACK_SCRIPT, "bash", sid, bid },
         cwd = block_cwd(ctx),
       }, "scrollback"),
     })

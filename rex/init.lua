@@ -1,5 +1,5 @@
 -- Rex configuration (read by the Rex server).
--- Symlinked to ~/.config/rex by scripts/setup/local.sh.
+-- Symlinked to ~/.config/rex by scripts/setup/{local,remote}.sh.
 -- Apply changes with `rex config reload`; validate with `rex config check`.
 --
 -- Visual settings (font, theme, cursor, ...) are app settings that Rex does
@@ -102,5 +102,10 @@ for _, runner in ipairs({ "pixi", "uv" }) do
 end
 
 -- >>> pi-console >>>
-dofile("/Users/inwon/.local/share/pi-console-dev/current/rex/pi-console.lua")
+-- Loads this machine's Pi Console, if installed. `pi-console rex setup` writes the file.
+do
+	local entry = (os.getenv("HOME") or "") .. "/.local/state/pi-console/rex.lua"
+	local file = io.open(entry)
+	if file then file:close(); dofile(entry) end
+end
 -- <<< pi-console <<<

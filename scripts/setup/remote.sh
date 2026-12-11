@@ -7,6 +7,7 @@ ln -snf ~/dotfiles/.inputrc ~/
 # software
 mkdir -p ~/.config
 ln -snf ~/dotfiles/vim ~/.vim
+ln -snf ~/dotfiles/litenvim ~/.config/nvim
 ln -snf ~/dotfiles/tmux ~/.config/tmux
 ln -f ~/dotfiles/tmux/tmux.conf.remote ~/.config/tmux/tmux.conf
 ln -snf ~/dotfiles/conda/.condarc ~/

@@ -158,14 +158,44 @@ vmap <leader>rr :<C-u>'<,'>SlimeSend<CR>
 nmap [r /# %%<CR> 
 nmap ]r k/# %%<CR>N 
 
+" Off the Mac (servers, WSL; over SSH, Rex or tmux), also send every yank and
+" delete to the terminal with OSC 52, so it reaches the clipboard of the device
+" showing the terminal. Needs vim 8.2 for echoraw(); older vims skip it.
+let s:osc52 = !has('mac') && exists('##TextYankPost') && exists('*echoraw')
+
+function! s:Osc52Send(text) abort
+  let l:b64 = substitute(system('base64', a:text), '\n', '', 'g')
+  call echoraw("\e]52;c;" . l:b64 . "\x07")
+endfunction
+
+function! s:Osc52Yank() abort
+  if index(['', '+', '*'], v:event.regname) < 0 | return | endif
+  let l:text = join(v:event.regcontents, "\n")
+  if v:event.regtype ==# 'V' | let l:text .= "\n" | endif
+  call s:Osc52Send(l:text)
+endfunction
+
+if s:osc52
+  augroup osc52_yank
+    autocmd!
+    autocmd TextYankPost * call s:Osc52Yank()
+  augroup END
+endif
+
+" Put text in the clipboard, for commands that set a register directly.
+function! s:SetClipboard(text) abort
+  if has("clipboard")
+    let @+ = a:text
+  else
+    let @" = a:text
+  endif
+  if s:osc52 | call s:Osc52Send(a:text) | endif
+endfunction
+
 " utility command for copying the path of current buffer file
 function! YankFilePathFunc()
   let path = expand('%:p')
-  if has("clipboard")
-    let @+ = path
-  else
-    let @" = path
-  endif
+  call s:SetClipboard(path)
   echo path
 endfunction
 command! YankFilePath call YankFilePathFunc()
@@ -175,11 +205,7 @@ function! YankRelativeFilePathFunc()
     let full_path = expand('%:p')
     let cwd = getcwd()
     let relative_path = fnamemodify(full_path, ':.' . cwd . ':~:.')
-    if has("clipboard")
-      let @+ = relative_path
-    else
-      let @" = relative_path
-    endif
+    call s:SetClipboard(relative_path)
     echo relative_path
 endfunction
 command! YankRelativeFilePath call YankRelativeFilePathFunc()
@@ -190,11 +216,7 @@ function! YankThisLocationFunc(absolute, line1, line2)
     if a:line2 != a:line1
       let location .= '-' . a:line2
     endif
-    if has("clipboard")
-      let @+ = location
-    else
-      let @" = location
-    endif
+    call s:SetClipboard(location)
     echo location
 endfunction
 command! -range YankThisLocation call YankThisLocationFunc(0, <line1>, <line2>)

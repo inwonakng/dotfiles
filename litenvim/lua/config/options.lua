@@ -14,17 +14,32 @@ vim.filetype.add({
     mdx = 'markdown'
   }
 })
-vim.schedule(function()
-  local ssh_connection = vim.env.SSH_CONNECTION or ""
-  if vim.env.TMUX and vim.env.TMUX ~= "" then
-    -- Use the latest attachment, rather than the shell's stale SSH environment.
-    local connection = vim.fn.system({ "tmux", "show-environment", "SSH_CONNECTION" })
-    if vim.v.shell_error == 0 then
-      ssh_connection = connection:match("^SSH_CONNECTION=([^\r\n]*)") or ""
+-- Every yank goes to the clipboard. Off the Mac (servers, WSL; over SSH, Rex or
+-- tmux), copy through the terminal with OSC 52 so the text reaches the clipboard
+-- of the device showing the terminal. Paste returns the last copy instead of
+-- asking the terminal, since terminals often don't answer clipboard reads.
+vim.opt.clipboard = "unnamedplus"
+local has_osc52, osc52 = pcall(require, "vim.ui.clipboard.osc52")
+if vim.fn.has("mac") == 0 and has_osc52 then
+  local copies = {}
+  local function copy(reg)
+    local send = osc52.copy(reg)
+    return function(lines, regtype)
+      copies[reg] = { lines, regtype }
+      send(lines, regtype)
     end
   end
-  vim.opt.clipboard = ssh_connection ~= "" and "" or "unnamedplus"
-end)
+  local function paste(reg)
+    return function()
+      return copies[reg] or { {}, "v" }
+    end
+  end
+  vim.g.clipboard = {
+    name = "OSC 52",
+    copy = { ["+"] = copy("+"), ["*"] = copy("*") },
+    paste = { ["+"] = paste("+"), ["*"] = paste("*") },
+  }
+end
 
 vim.opt.number = true
 vim.opt.relativenumber = true
