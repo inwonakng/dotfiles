@@ -58,4 +58,8 @@ set_ client.setting.interface.tabs.count value=0
 # Keep requested split sizes (e.g. pi-console's 34-column sidebar) instead of evening panes out.
 set_ client.setting.interface.splits_focus.autobalance value=false
 
+echo "notifications"
+# No system notification when a program finishes; other done-status activity is unchanged.
+set_ client.setting.notifications.activity.status_done notifications=false
+
 echo "done"
