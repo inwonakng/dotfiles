@@ -32,9 +32,7 @@ Vim is an exception. link to `~/.vim`
 
 ## Notes
 
-- If git is too old, lazyvim will not install correctly.
-- You can use conda to install a new git. (synlink the binary to `~/.local/bin/$ARCH` and it will be picked up next time bashrc is sourced)
-  - `$ARCH` can be `x86` or `ppc`. This setting is really only required because I sometimes have to use machines with IBM PowerPC architecture, where the login node is connected to both x86 and ppc compute nodes. In that case we need to be able to tell apart the binaries for diff. systems.
+- You can use conda to install a new git. (symlink the binary to `~/.local/bin/` and it will be picked up next time bashrc is sourced)
 
 ## Main Apps & Tools
 
@@ -53,6 +51,7 @@ Vim is an exception. link to `~/.vim`
 - [Zotero](https://www.zotero.org) paper manager
   - [Pi research workspace and reader bridge](https://github.com/inwonakng/zotero-tools/blob/main/zotero/README.md): ordinary Pi in
     `~/agents/zotero`, with on-demand current-paper context and PDF images.
+- [rex](https://www.superlogical.com/rex/docs) potential tmux alternative mux. starting to add configuration for it.
 
 ## Notes
 
@@ -81,6 +80,17 @@ so that the binaries under `.local/bin` are found before anything.
 
 Install these in the `(base)` environment, and then create a symlink to the
 appropriate `~/.local/bin/$ARCH$` folder
+
+### Installing rex on servers
+
+On servers without sudo, we can use
+
+```
+
+curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --user
+```
+
+to install into `~/.local/bin/rex`.
 
 ### Prerequisites
 

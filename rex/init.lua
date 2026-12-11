@@ -100,3 +100,7 @@ for _, runner in ipairs({ "pixi", "uv" }) do
     detect = true,
   })
 end
+
+-- >>> pi-console >>>
+dofile("/Users/inwon/.local/share/pi-console-dev/current/rex/pi-console.lua")
+-- <<< pi-console <<<

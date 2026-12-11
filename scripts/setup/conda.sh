@@ -70,15 +70,6 @@ download_to() {
     fi
 }
 
-detect_cluster_arch() {
-    local arch
-    arch="$(uname -i 2>/dev/null || true)"
-    if [[ -z "$arch" ]]; then
-        arch="$(uname -m)"
-    fi
-    printf '%s\n' "$arch"
-}
-
 detect_conda_dir() {
     if [[ -n "${CONDA_DIR:-}" ]]; then
         printf '%s\n' "$CONDA_DIR"

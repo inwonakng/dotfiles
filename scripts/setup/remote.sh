@@ -10,3 +10,4 @@ ln -snf ~/dotfiles/vim ~/.vim
 ln -snf ~/dotfiles/tmux ~/.config/tmux
 ln -f ~/dotfiles/tmux/tmux.conf.remote ~/.config/tmux/tmux.conf
 ln -snf ~/dotfiles/conda/.condarc ~/
+ln -snf ~/dotfiles/rex ~/.config/rex

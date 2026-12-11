@@ -55,5 +55,7 @@ set_ client.setting.interface.toolbar.auto_hide_toolbar value=always_show
 set_ client.setting.interface.panes.density value=compact
 set_ client.setting.interface.panes.headers value=hidden
 set_ client.setting.interface.tabs.count value=0
+# Keep requested split sizes (e.g. pi-console's 34-column sidebar) instead of evening panes out.
+set_ client.setting.interface.splits_focus.autobalance value=false
 
 echo "done"
