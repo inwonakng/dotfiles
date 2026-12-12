@@ -13,13 +13,15 @@ local function draw()
         table.insert(elements, { type = "rectangle", action = "fill", fillColor = { hex = color },
             frame = { x = x, y = y, w = w, h = h }, roundedRectRadii = { xRadius = radius, yRadius = radius } })
     end
-    local function line(x, y, w, value, color, marks)
-        local styled = hs.styledtext.new(value, { font = { name = "Menlo", size = 14 }, color = { hex = color } })
+    local function line(x, y, w, value, color, marks, overflow)
+        local styled = hs.styledtext.new(value, { font = { name = "Menlo", size = 14 }, color = { hex = color },
+            paragraphStyle = { lineBreak = overflow or "truncateTail" } })
         for i in pairs(marks or {}) do styled = styled:setStyle({ color = { hex = gold } }, i, i) end
         table.insert(elements, { type = "text", text = styled, frame = { x = x, y = y, w = w, h = 21 } })
     end
     rect(0, 0, s.w, s.h, "#191b23", 12)
-    line(18, 14, s.w - 36, s.query == "" and "> Search sessions, tabs, panes..." or "> " .. s.query, blue)
+    line(18, 14, s.w - 36, "> " .. s.query .. "▏", blue, nil, "truncateHead")
+    if s.query == "" then line(42, 14, s.w - 60, "Search sessions, tabs, panes...", muted) end
     rect(0, 44, s.w, 1, "#393c48", 0)
     local cursor = s.cursor or 1
     s.top = math.max(1, cursor - s.limit + 1, math.min(s.top, cursor, #s.rows - s.limit + 1))
@@ -35,7 +37,7 @@ local function draw()
         line(x, y, s.w - x - 90, row.label, row.target and text or blue, row.marks)
     end
     if #s.rows == 0 then line(18, 56, s.w - 36, "No matches", muted) end
-    local status = "↑↓ move   ←→ fold   Enter select   Esc cancel"
+    local status = "↑↓ move   Tab fold   Ctrl-U/D half page   Enter select   Esc cancel"
     for _, host in ipairs(servers.hosts) do
         if not host.children then status = host.label .. (host.reader and ": loading..." or ": offline") end
     end
@@ -57,6 +59,23 @@ local function close()
     state = nil
 end
 
+local function move(step, page)
+    local s = state
+    if not s.cursor then return end
+    local i = s.cursor
+    if page then
+        local distance = step * (s.limit // 2)
+        i = math.max(1, math.min(#s.rows, i + distance))
+        while not s.rows[i].target and s.rows[i + step] do i = i + step end
+        while not s.rows[i].target do i = i - step end
+        s.top = s.top + i - s.cursor
+    else
+        repeat i = (i - 1 + step) % #s.rows + 1 until s.rows[i].target
+    end
+    s.cursor, s.preferred = i, s.rows[i].id
+    draw()
+end
+
 local function keypress(event)
     local s = state
     local row = s.rows[s.cursor]
@@ -70,12 +89,14 @@ local function keypress(event)
         close()
         if row then servers.select(row) end
     elseif key == "up" or key == "down" or (flags.ctrl and (key == "p" or key == "n")) then
-        if row then
-            local step = (key == "up" or key == "p") and -1 or 1
-            local i = s.cursor
-            repeat i = (i - 1 + step) % #s.rows + 1 until s.rows[i].target
-            s.cursor, s.preferred = i, s.rows[i].id
-            draw()
+        move((key == "up" or key == "p") and -1 or 1)
+    elseif flags.ctrl and (key == "u" or key == "d") then
+        move(key == "u" and -1 or 1, true)
+    elseif key == "tab" then
+        if row and (row.branch or row.parent.target) then
+            local branch = row.branch and row or row.parent
+            s.expanded[branch.id], s.preferred = not branch.open, branch.id
+            update()
         end
     elseif key == "left" or key == "right" then
         if row then
@@ -92,8 +113,6 @@ local function keypress(event)
     else
         if key == "delete" then
             s.query = s.query:sub(1, (utf8.offset(s.query, -1) or 1) - 1)
-        elseif flags.ctrl and key == "u" then
-            s.query = ""
         else
             local str = event:getCharacters()
             if flags.ctrl or not str or str:find("%c") then return true end
