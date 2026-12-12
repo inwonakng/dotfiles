@@ -11,6 +11,18 @@ local text, muted, blue, gold = "#d7dbe7", "#98a2ba", "#91bdff", "#ffda80"
 
 local blinkInterval = 0.5
 
+-- AppKit's search template is the magnifyingglass SF Symbol. Tint it once
+-- since canvas draws template images in black even on dark backgrounds.
+local iconSize = 18
+local searchIcon
+do
+    local icon = hs.canvas.new({ x = 0, y = 0, w = iconSize, h = iconSize })
+    icon[1] = { type = "image", image = hs.image.imageFromName("NSTouchBarSearchTemplate"), imageAlpha = 1 }
+    icon[2] = { type = "rectangle", action = "fill", fillColor = { hex = muted }, compositeRule = "sourceAtop" }
+    searchIcon = icon:imageFromCanvas()
+    icon:delete()
+end
+
 local function draw()
     local s = state
     local elements = {}
@@ -30,13 +42,17 @@ local function draw()
     local width = s.w - 2 * inputInset
     rect(inputInset, inputInset, width, inputHeight, "#7199ce", 7)
     rect(inputInset + 1, inputInset + 1, width - 2, inputHeight - 2, "#242b39", 6)
-    local x, y = inputInset + 10, inputInset + inputPadding
-    local input = line(x, y, width - 20, s.query .. "▏", text, nil, "truncateHead")
+    local iconX = inputInset + 8
+    table.insert(elements, { type = "image", image = searchIcon,
+        frame = { x = iconX, y = inputInset + (inputHeight - iconSize) / 2, w = iconSize, h = iconSize } })
+    local x, y = iconX + iconSize + 6, inputInset + inputPadding
+    local textWidth = s.w - inputInset - x - 10
+    local input = line(x, y, textWidth, s.query .. "▏", text, nil, "truncateHead")
     input.id = "input"
     s.withCaret = input.text:setStyle({ color = { hex = blue } }, -#"▏", -1)
     s.withoutCaret = input.text:setStyle({ color = { alpha = 0 } }, -#"▏", -1)
     input.text = s.caretVisible and s.withCaret or s.withoutCaret
-    if s.query == "" then line(x + 4, y, width - 24, "Search sessions, tabs, panes...", muted) end
+    if s.query == "" then line(x + 4, y, textWidth - 4, "Search sessions, tabs, panes...", muted) end
     local cursor = s.cursor or 1
     s.top = math.max(1, cursor - s.limit + 1, math.min(s.top, cursor, #s.rows - s.limit + 1))
     for i = s.top, math.min(#s.rows, s.top + s.limit - 1) do
