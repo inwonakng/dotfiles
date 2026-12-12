@@ -211,9 +211,9 @@ rex.action{
     local osascript = io.open("/usr/bin/osascript")
     if osascript then
       osascript:close()
-      local result, err = rex.exec({ "/usr/bin/osascript", "-e", LAST_SESSION_SCRIPT })
-      if not result then error(err, 0) end
-      if not result.ok then error(result.stderr, 0) end
+      -- Let Rex finish this action before AppleScript asks it to run Back.
+      local job, err = rex.exec.start({ "/usr/bin/osascript", "-e", LAST_SESSION_SCRIPT }, { detach = true })
+      if not job then error(err, 0) end
       return
     end
 
