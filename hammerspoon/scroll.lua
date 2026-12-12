@@ -7,8 +7,8 @@ local Overlay = require("nav.overlay")
 local Session = require("nav.session")
 
 local M = {}
-local session, toggleKey
-local keys = "asfqwertyipzxcvbnm" -- Do not shadow scrolling commands.
+local session, toggleKey, releaseTap
+local keys = "asfowertyipzxcvbnm" -- Do not shadow scrolling commands.
 local directions = { h = { 1, 0 }, l = { -1, 0 }, j = { 0, -1 }, k = { 0, 1 } }
 local blue = { red = 0.16, green = 0.55, blue = 1, alpha = 1 }
 local white = { white = 1, alpha = 1 }
@@ -225,8 +225,31 @@ local function cycleArea(state, shift)
     selectArea(state, (state.selected - 1 + (shift and -1 or 1)) % #state.areas + 1)
 end
 
+local function stopReleaseTap()
+    if releaseTap then releaseTap:stop(); releaseTap = nil end
+end
+
+-- The session tap closes on exit, but a held q can keep repeating into the focused app.
+local function swallowUntilRelease(code)
+    stopReleaseTap()
+    local types = eventtap.event.types
+    releaseTap = eventtap.new({ types.keyDown, types.keyUp }, function(event)
+        if event:getKeyCode() ~= code then return false end
+        local released = event:getType() == types.keyUp
+        if not released and event:getProperty(eventtap.event.properties.keyboardEventAutorepeat) ~= 0 then return true end
+        stopReleaseTap()
+        return released -- Pass a fresh press through if we missed keyUp.
+    end):start()
+end
+
 local function keyDown(state, key, event, flags)
-    if not state.areas or flags.cmd or flags.ctrl or flags.alt or flags.fn then return false end
+    if flags.cmd or flags.ctrl or flags.alt or flags.fn then return false end
+    if key == "q" and not flags.shift then
+        swallowUntilRelease(event:getKeyCode())
+        state:cancel()
+        return true
+    end
+    if not state.areas then return false end
     if key == "tab" then
         state:defer(cycleArea, flags.shift)
     elseif key == "d" or key == "u" or key == "g" or directions[key] then
@@ -275,6 +298,7 @@ function M.start()
 end
 
 function M.stop()
+    stopReleaseTap()
     if session then session:close(); session = nil end
     if toggleKey then toggleKey:delete(); toggleKey = nil end
 end
