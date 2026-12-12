@@ -479,7 +479,8 @@ end
 
 -- This app's client ID on another server: its app client with the same label.
 local function app_client_on(srv, host, ctx)
-  local me = rex.client.inspect{ client_id = ctx.client_id }
+  -- rex.call: Rex 1.0.1's rex.client has no inspect in the config file.
+  local me = rex.call("client.inspect", { client_id = ctx.client_id })
   local label = me and me.client and me.client.info and me.client.info.label
   local res, err = srv.call("client.list", {})
   if not res then error(host .. ": " .. tostring(err), 0) end
