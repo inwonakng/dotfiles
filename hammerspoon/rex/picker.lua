@@ -54,12 +54,15 @@ local function draw()
     s.withoutCaret = input.text:setStyle({ color = { alpha = 0 } }, -#"▏", -1)
     input.text = s.caretVisible and s.withCaret or s.withoutCaret
     if s.query == "" then line(x + 4, y, textWidth - 4, "Search sessions, tabs, panes...", muted) end
+    local numberWidth = s.showNumbers and (#tostring(#s.numbered) * 9 + 8) or 0
     local cursor = s.cursor or 1
     s.top = math.max(1, cursor - s.limit + 1, math.min(s.top, cursor, #s.rows - s.limit + 1))
     for i = s.top, math.min(#s.rows, s.top + s.limit - 1) do
         local row = s.rows[i]
         local y, x = resultsY + (i - s.top) * rowHeight, 18 + (row.depth - 1) * 22
         if i == s.cursor then rect(10, y - 4, s.w - 20, rowHeight, "#354665", 4) end
+        if s.showNumbers and row.target then line(18, y, numberWidth, tostring(row.number), blue) end
+        x = x + numberWidth
         if row.target then
             line(x, y, 18, row.branch and (row.open and "▾" or "▸") or "·", muted)
             local color = statusColors[row.status]
@@ -74,14 +77,26 @@ local function draw()
     for _, host in ipairs(servers.hosts) do
         if not host.children then status = host.label .. (host.reader and ": loading..." or ": offline") end
     end
+    if s.showNumbers then
+        status = "Type a number and release Cmd to select"
+        if s.digits and not s.cursor then status = "No entry " .. s.digits end
+    end
     line(18, s.h - 30, s.w - 36, status, muted)
     s.canvas:replaceElements(elements):show()
 end
 
 local function update()
-    if not state then return end
+    -- Don't let a server refresh renumber targets mid-chord.
+    if not state or state.digits then return end
     local s = state
     s.rows, s.cursor = tree(servers.hosts, s.query, s.expanded, s.current, s.preferred)
+    s.numbered = {}
+    for i, row in ipairs(s.rows) do
+        if row.target then
+            row.number = #s.numbered + 1
+            s.numbered[row.number] = i
+        end
+    end
     draw()
 end
 
@@ -110,18 +125,40 @@ local function move(step, page)
     draw()
 end
 
+local function choose(row)
+    close()
+    if row then servers.select(row) end
+end
+
 local function keypress(event)
     local s = state
     local row = s.rows[s.cursor]
-    local key, flags = hs.keycodes.map[event:getKeyCode()], event:getFlags()
+    local flags = event:getFlags()
+    if event:getType() == hs.eventtap.event.types.flagsChanged then
+        if flags.cmd == s.showNumbers then return false end
+        s.showNumbers = flags.cmd
+        if not flags.cmd and s.digits then
+            s.digits = nil
+            if row then choose(row) else update() end
+        else
+            draw()
+        end
+        return false
+    end
+    local key = hs.keycodes.map[event:getKeyCode()]
     if key == "escape" or (flags.ctrl and key == "c") then
         close()
+    elseif flags.cmd and not (flags.ctrl or flags.alt or flags.shift) and key and key:match("^%d$") then
+        if event:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) ~= 0 then return true end
+        s.showNumbers = true
+        s.digits = (s.digits or "") .. key
+        s.cursor = s.numbered[tonumber(s.digits)]
+        draw()
     elseif flags.cmd then
         close()
         return false
     elseif key == "return" or key == "padenter" then
-        close()
-        if row then servers.select(row) end
+        choose(row)
     elseif key == "up" or key == "down" or (flags.ctrl and (key == "p" or key == "n")) then
         move((key == "up" or key == "p") and -1 or 1)
     elseif flags.ctrl and (key == "u" or key == "d") then
@@ -182,8 +219,10 @@ local function open(_, params)
     local w, h = math.min(700, frame.w - 30), fixedHeight + limit * rowHeight
     local canvas = hs.canvas.new({ x = frame.x + (frame.w - w) / 2, y = frame.y + (frame.h - h) / 2, w = w, h = h })
     canvas:level(hs.canvas.windowLevels.floating):behaviorAsLabels({ "canJoinAllSpaces", "transient" })
+    local types = hs.eventtap.event.types
     state = { canvas = canvas, w = w, h = h, limit = limit, top = 1, current = params.block,
-        query = "", expanded = {}, keys = hs.eventtap.new({ hs.eventtap.event.types.keyDown }, keypress) }
+        showNumbers = hs.eventtap.checkKeyboardModifiers().cmd, query = "", expanded = {},
+        keys = hs.eventtap.new({ types.keyDown, types.flagsChanged }, keypress) }
     state.caretVisible = true
     state.blink = hs.timer.doEvery(blinkInterval, function()
         state.caretVisible = not state.caretVisible

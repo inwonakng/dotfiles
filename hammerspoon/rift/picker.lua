@@ -23,9 +23,16 @@ local navigation = {
     [hs.keycodes.map.h] = { -1, 0 }, [hs.keycodes.map.l] = { 1, 0 },
     [hs.keycodes.map.j] = { 0, 1 }, [hs.keycodes.map.k] = { 0, -1 },
 }
+for digit = 0, 9 do navigation[hs.keycodes.map[tostring(digit)]] = { digit = digit } end
 
 local function navigationModifiers(flags, allWindows)
     return flags.cmd and not flags.alt and (not flags.ctrl or allWindows)
+end
+
+local function navigationMove(code, flags)
+    local move = navigation[code]
+    if move and move.digit and flags.shift then return nil end
+    return move
 end
 
 local function packRows(entries, maxWidth)
@@ -94,7 +101,15 @@ local function arrange(session)
     return layout
 end
 
-local function moveSelection(session, horizontal, vertical)
+local function moveSelection(session, move)
+    if move.digit then
+        session.digits = (session.digits or "") .. move.digit
+        local index = tonumber(session.digits)
+        if session.snapshot.entries[index] then session.selected = index end
+        return
+    end
+    session.digits = nil
+    local horizontal, vertical = move[1], move[2]
     if vertical == 0 then
         session.selected = (session.selected - 1 + horizontal) % #session.snapshot.entries + 1
     else
@@ -159,7 +174,7 @@ function Picker:finish(reason)
         session.releaseReason = session.releaseReason or reason
         return
     end
-    local entry = session.snapshot.entries[session.selected]
+    local entry = session.snapshot.entries[tonumber(session.digits) or session.selected]
     self:cancel(session.releaseReason or reason)
     if entry then self.select(entry, session.snapshot) end
 end
@@ -227,14 +242,16 @@ function Picker:draw()
         headingW = headingW - countW - gap
     end
     appendPill(self.canvas, elements, text(heading, padding, headerY, headingW, headerPillH, 12))
+    local invalid = session.digits and not entries[tonumber(session.digits)]
+    local hint = width < 240 and "hjkl · Tab · Esc" or "hjkl / Tab to move · Esc to cancel"
     appendPill(self.canvas, elements,
-        text(width < 240 and "hjkl · Tab · Esc" or "hjkl / Tab to move · Esc to cancel",
+        text(invalid and ("No window " .. session.digits) or hint,
             padding, height - footerH + 2, contentW, footerH - 4, 10, { white = 0.6 }, "center"))
     for index = first, last do
         local entry = entries[index]
         local position = layout.positions[index]
         local x, y, cardW = position.x, position.y, position.width
-        local selected = index == session.selected
+        local selected = not invalid and index == session.selected
         local cardFrame = { x = x, y = y, w = cardW, h = layout.cardH }
         local corners = { xRadius = 8, yRadius = 8 }
         table.insert(elements, {
@@ -272,6 +289,7 @@ function Picker:draw()
             table.insert(elements, text(entry.workspaceName, x + 7, y + previewH + 35,
                 cardW - 14, 16, 10, { hex = "#8ab4f8" }))
         end
+        appendPill(self.canvas, elements, text(tostring(index), x + 5, y + 5, cardW - 10, 20, 12))
         -- Outline last so the preview never covers the selection highlight.
         table.insert(elements, { type = "rectangle", action = "stroke",
             strokeColor = selected and { hex = "#8ab4f8" } or { white = 0.25 },
@@ -324,15 +342,15 @@ function Picker:captured(id, image)
     end
 end
 
-function Picker:navigate(horizontal, vertical)
+function Picker:navigate(move)
     local session = self.session
     if not session or session.released then return end
     if session.snapshot then
-        moveSelection(session, horizontal, vertical)
+        moveSelection(session, move)
         self:draw()
         self:requestCaptures()
     else
-        table.insert(session.moves, { horizontal, vertical })
+        table.insert(session.moves, move)
     end
 end
 
@@ -341,7 +359,7 @@ function Picker:step(direction, allWindows)
     if session and session.released then self:cancel("new-chord-before-snapshot"); session = nil end
     if session then
         if not session.snapshot then log.i("Tab intercepted while waiting for Rift") end
-        self:navigate(direction, 0)
+        self:navigate({ direction, 0 })
         return
     end
     session = { direction = direction, moves = {}, allWindows = allWindows, openedAt = hs.timer.absoluteTime() }
@@ -359,7 +377,7 @@ function Picker:step(direction, allWindows)
             -- The persistent shortcut tap owns navigation, including key-up
             -- suppression. Leave those events for it rather than cancelling.
             if code ~= hs.keycodes.map.tab
-                and not (navigation[code] and navigationModifiers(flags, session.allWindows)) then
+                and not (navigationMove(code, flags) and navigationModifiers(flags, session.allWindows)) then
                 self:cancel("other-key")
             end
         else
@@ -393,7 +411,7 @@ function Picker:step(direction, allWindows)
         end
         local origin = (snapshot.firstIsFocused or session.direction < 0) and 0 or -1
         session.selected = (origin + session.direction) % #snapshot.entries + 1
-        for _, move in ipairs(session.moves) do moveSelection(session, move[1], move[2]) end
+        for _, move in ipairs(session.moves) do moveSelection(session, move) end
         session.moves = nil
         if session.released or not hs.eventtap.checkKeyboardModifiers().cmd then
             self:finish("command-up-at-snapshot")
@@ -427,10 +445,13 @@ function Picker:start()
             self:step(flags.shift and -1 or 1, flags.ctrl == true)
             return true
         end
-        local move = navigation[code]
+        local move = navigationMove(code, flags)
         if move and session then
             self.pressed[code] = true
-            self:navigate(move[1], move[2])
+            if move.digit and event:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) ~= 0 then
+                return true
+            end
+            self:navigate(move)
             return true
         end
         return false
