@@ -1,0 +1,146 @@
+local servers = require("rex.servers")
+local tree = require("rex.tree")
+local Picker = {}
+local appID = "com.superlogical.rex"
+local state, watcher
+local rowHeight = 26
+local text, muted, blue, gold = "#d7dbe7", "#98a2ba", "#91bdff", "#ffda80"
+
+local function draw()
+    local s = state
+    local elements = {}
+    local function rect(x, y, w, h, color, radius)
+        table.insert(elements, { type = "rectangle", action = "fill", fillColor = { hex = color },
+            frame = { x = x, y = y, w = w, h = h }, roundedRectRadii = { xRadius = radius, yRadius = radius } })
+    end
+    local function line(x, y, w, value, color, marks)
+        local styled = hs.styledtext.new(value, { font = { name = "Menlo", size = 14 }, color = { hex = color } })
+        for i in pairs(marks or {}) do styled = styled:setStyle({ color = { hex = gold } }, i, i) end
+        table.insert(elements, { type = "text", text = styled, frame = { x = x, y = y, w = w, h = 21 } })
+    end
+    rect(0, 0, s.w, s.h, "#191b23", 12)
+    line(18, 14, s.w - 36, s.query == "" and "> Search sessions, tabs, panes..." or "> " .. s.query, blue)
+    rect(0, 44, s.w, 1, "#393c48", 0)
+    local cursor = s.cursor or 1
+    s.top = math.max(1, cursor - s.limit + 1, math.min(s.top, cursor, #s.rows - s.limit + 1))
+    for i = s.top, math.min(#s.rows, s.top + s.limit - 1) do
+        local row = s.rows[i]
+        local y, x = 56 + (i - s.top) * rowHeight, 18 + (row.depth - 1) * 22
+        if i == s.cursor then rect(10, y - 4, s.w - 20, rowHeight, "#354665", 4) end
+        if row.target then
+            line(x, y, 18, row.branch and (row.open and "▾" or "▸") or "·", muted)
+            line(s.w - 82, y, 70, row.kind, muted)
+            x = x + 18
+        end
+        line(x, y, s.w - x - 90, row.label, row.target and text or blue, row.marks)
+    end
+    if #s.rows == 0 then line(18, 56, s.w - 36, "No matches", muted) end
+    local status = "↑↓ move   ←→ fold   Enter select   Esc cancel"
+    for _, host in ipairs(servers.hosts) do
+        if not host.children then status = host.label .. (host.reader and ": loading..." or ": offline") end
+    end
+    line(18, s.h - 30, s.w - 36, status, muted)
+    s.canvas:replaceElements(elements):show()
+end
+
+local function update()
+    if not state then return end
+    local s = state
+    s.rows, s.cursor = tree(servers.hosts, s.query, s.expanded, s.current, s.preferred)
+    draw()
+end
+
+local function close()
+    if not state then return end
+    state.keys:stop()
+    state.canvas:delete()
+    state = nil
+end
+
+local function keypress(event)
+    local s = state
+    local row = s.rows[s.cursor]
+    local key, flags = hs.keycodes.map[event:getKeyCode()], event:getFlags()
+    if key == "escape" or (flags.ctrl and key == "c") then
+        close()
+    elseif flags.cmd then
+        close()
+        return false
+    elseif key == "return" or key == "padenter" then
+        close()
+        if row then servers.select(row) end
+    elseif key == "up" or key == "down" or (flags.ctrl and (key == "p" or key == "n")) then
+        if row then
+            local step = (key == "up" or key == "p") and -1 or 1
+            local i = s.cursor
+            repeat i = (i - 1 + step) % #s.rows + 1 until s.rows[i].target
+            s.cursor, s.preferred = i, s.rows[i].id
+            draw()
+        end
+    elseif key == "left" or key == "right" then
+        if row then
+            local right = key == "right"
+            if row.branch and right ~= row.open then
+                s.expanded[row.id], s.preferred = right, row.id
+            elseif right and row.open then
+                s.preferred = s.rows[s.cursor + 1].id
+            elseif not right and row.parent.target then
+                s.preferred = row.parent.id
+            end
+            update()
+        end
+    else
+        if key == "delete" then
+            s.query = s.query:sub(1, (utf8.offset(s.query, -1) or 1) - 1)
+        elseif flags.ctrl and key == "u" then
+            s.query = ""
+        else
+            local str = event:getCharacters()
+            if flags.ctrl or not str or str:find("%c") then return true end
+            s.query = s.query .. str
+        end
+        s.expanded, s.preferred = {}, nil
+        update()
+    end
+    return true
+end
+
+local function open(_, params)
+    local app = hs.application.frontmostApplication()
+    if app:bundleID() ~= appID then return end
+    close()
+    servers.start(update)
+    local window = app:focusedWindow()
+    if not window then return end
+    local frame = window:frame()
+    local limit = math.max(3, math.min(18, (frame.h - 130) // rowHeight))
+    local w, h = math.min(700, frame.w - 30), 98 + limit * rowHeight
+    local canvas = hs.canvas.new({ x = frame.x + (frame.w - w) / 2, y = frame.y + (frame.h - h) / 2, w = w, h = h })
+    canvas:level(hs.canvas.windowLevels.floating):behaviorAsLabels({ "canJoinAllSpaces", "transient" })
+    state = { canvas = canvas, w = w, h = h, limit = limit, top = 1, current = params.block,
+        query = "", expanded = {}, keys = hs.eventtap.new({ hs.eventtap.event.types.keyDown }, keypress) }
+    update()
+    state.keys:start()
+    if not state.keys:isEnabled() then close(); hs.alert.show("Cannot intercept keys for Rex picker") end
+end
+
+function Picker.start()
+    hs.urlevent.bind("rex-picker", open)
+    local apps = hs.application.watcher
+    watcher = apps.new(function(_, event, app)
+        if not app or app:bundleID() ~= appID then return end
+        if event == apps.deactivated then close() end
+        if event == apps.terminated then servers.stop() end
+        if event == apps.launched then servers.start(update) end
+    end):start()
+    if hs.application.get(appID) then servers.start(update) end
+end
+
+function Picker.stop()
+    close()
+    watcher:stop()
+    hs.urlevent.bind("rex-picker", nil)
+    servers.stop()
+end
+
+return Picker

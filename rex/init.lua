@@ -9,12 +9,17 @@
 
 require("helpers") -- custom actions ported from ../tmux/scripts
 
--- Name panes "<tab>/<program>" so Go to Anything shows each pane's tab.
--- Starts a watcher that keeps the names current; see auto-label.sh.
-do
-  local dir = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/")
-  rex.exec.start({ "bash", dir .. "/auto-label.sh" }, { detach = true })
-end
+-- Open the Mac overlay without taking keyboard focus away from Rex.
+rex.action{
+  name = "pick_target",
+  title = "Go to Session, Tab or Pane",
+  category = "Dotfiles",
+  run = function(ctx)
+    local url = "hammerspoon://rex-picker?block=" .. (ctx.block_id or "")
+    local result = rex.exec({ "/usr/bin/open", "-g", url })
+    if not result or not result.ok then rex.client.queue("pane.go_to") end
+  end,
+}
 
 ---------------------------------------------------------------------------
 -- Leader key, mirroring the tmux prefix (C-w) in ../tmux/tmux.conf.shared.
@@ -57,7 +62,7 @@ end
 leader(".", "client.tab.move.forward")
 leader(",", "client.tab.move.backward")
 leader("shift+r", "client.tab.rename")
-leader("w", "pane.go_to") -- tab/pane picker
+leader("w", "pick_target")
 leader("b", "client.navigate.back") -- previous pane, across tabs and sessions
 leader("f", "client.navigate.forward")
 rex.bind("ctrl+cmd+[", "client.navigate.back")

@@ -1,0 +1,125 @@
+-- Run by Hammerspoon on the Mac, once per server. The event loop and
+-- blocking stdin reader run in separate `rex do` processes so neither
+-- has to poll, and choosing a remote row never needs a new SSH connection.
+local function call(method, args)
+  local result, err = rex.call(method, args)
+  if not result then error(method .. ": " .. tostring(err), 0) end
+  return result
+end
+
+local function emit(message)
+  print(rex.json.encode(message))
+  io.flush()
+end
+
+local function select_target(target)
+  if target.block_id then
+    call("session.attach", { session_id = target.session_id })
+    call("session.focus_block", { session_id = target.session_id, block_id = target.block_id })
+  end
+  call("client.perform", {
+    client_id = rex.client_id,
+    action = "session.select",
+    args = { session_id = target.session_id, window_id = target.window_id },
+  })
+end
+
+if rex.args.select then
+  for line in io.lines() do
+    local ok, err = pcall(select_target, rex.json.decode(line))
+    emit(ok and { ok = true } or { error = tostring(err) })
+  end
+  return
+end
+
+-- Publish only display data and stable IDs. Never write a pane's label.
+local sessions, panes = {}, {}
+local function publish()
+  emit({ sessions = sessions })
+end
+
+local function describe(pane, fg)
+  local name = fg and fg.name ~= "login" and fg.name or "shell"
+  pane.label = pane.custom or name
+  pane.directory = fg and fg.cwd and fg.cwd:match("([^/]+)/*$")
+end
+
+local function refresh(session)
+  local v = rex.call("session.view", { session_id = session.id })
+  if not v then return end -- closed while the layout was settling
+  session.children = {}
+  for _, w in ipairs(v.windows or {}) do
+    local tab = { id = w.window_id, label = w.label, children = {} }
+    table.insert(session.children, tab)
+    for _, layer in ipairs(w.layers or {}) do
+      for _, b in ipairs(layer.blocks or {}) do
+        local pane = panes[b.block_id]
+        local custom = b.label ~= "shell" and b.label or nil
+        if not pane or pane.custom ~= custom then
+          pane = { id = b.block_id, custom = custom }
+          local p = rex.call("block.method", {
+            session_id = session.id, block_id = b.block_id, method = "process", args = {},
+          })
+          describe(pane, p and p.foreground)
+          panes[b.block_id] = pane
+        end
+        table.insert(tab.children, pane)
+      end
+    end
+  end
+end
+
+local function rebuild(list)
+  sessions = {}
+  for _, s in ipairs(list) do
+    local session = { id = s.session_id, label = s.label }
+    refresh(session)
+    table.insert(sessions, session)
+  end
+  publish()
+end
+
+-- Coalesce layout bursts, including moves between sessions.
+local pending, dirty, relist = nil, {}, false
+local function schedule(ctx)
+  if ctx and ctx.session_id then dirty[ctx.session_id] = true else relist = true end
+  if pending then return end
+  pending = rex.after(0.15, function()
+    pending = nil
+    if relist then
+      rebuild(call("session.list", {}).sessions or {})
+    else
+      for _, session in ipairs(sessions) do
+        if dirty[session.id] then refresh(session) end
+      end
+      publish()
+    end
+    dirty, relist = {}, false
+  end)
+end
+
+for _, event in ipairs({ "session_created", "session_destroyed", "session_moved", "session_label_changed" }) do
+  rex.on(event, function() schedule() end)
+end
+rex.on("session_view_changed", schedule)
+rex.on("block_closed", function(ctx, ev) panes[ctx.block_id or ev.block_id] = nil end)
+rex.on("terminal.process_changed", function(ctx, ev)
+  local pane = panes[ctx.block_id or ev.block_id]
+  if not pane then return end
+  local label, dir = pane.label, pane.directory
+  describe(pane, ev.foreground or (ev.payload or {}).foreground)
+  if label ~= pane.label or dir ~= pane.directory then publish() end
+end)
+
+if rex.args.discover then
+  local client
+  for _, c in ipairs(call("client.list", {}).clients) do
+    if c.info and c.info.kind == "app" and c.info.platform == "macos" then
+      client = c.info.label
+      break
+    end
+  end
+  if not client then rex.stop(); return end
+  emit({ client = client, hosts = rex.servers() })
+end
+rebuild(call("session.attach_all", { event_scope = "all" }).sessions or {})

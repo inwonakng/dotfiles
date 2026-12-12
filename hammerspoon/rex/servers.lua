@@ -1,0 +1,92 @@
+local Servers = { hosts = {} }
+local rex = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+local script = os.getenv("HOME") .. "/.config/rex/picker.lua"
+local log = hs.logger.new("rex-picker")
+
+-- A task callback can split a JSON line or deliver several at once.
+local function stream(host, mode, receive, finished)
+    local args = { "--autostart=false", "do", script }
+    if host.remote then table.insert(args, "--server=" .. host.label) end
+    if mode == "select" then
+        table.insert(args, "--client=" .. host.client)
+        table.insert(args, "select=true")
+    else
+        table.insert(args, "--all")
+        if not host.remote then table.insert(args, "discover=true") end
+    end
+    local pending = ""
+    local function read(task, stdout, stderr)
+        if not task or host.stopped then return false end
+        if stderr:find("Error:") then log.e(stderr) end
+        pending = pending .. stdout
+        while true do
+            local newline = pending:find("\n", 1, true)
+            if not newline then break end
+            local line = pending:sub(1, newline - 1)
+            pending = pending:sub(newline + 1)
+            receive(hs.json.decode(line))
+        end
+        return true
+    end
+    return hs.task.new(rex, finished, read, args):start()
+end
+
+local function writer(host)
+    return stream(host, "select", function(reply)
+        host.waiting = false
+        if reply.error then hs.alert.show(reply.error) end
+    end, function()
+        host.writer = nil
+        if host.waiting then
+            host.waiting = false
+            hs.alert.show("Cannot reach Rex on " .. host.label)
+        end
+    end)
+end
+
+local function connect(host, changed)
+    if host.client and not host.writer then host.writer = writer(host) end
+    if host.reader then return end
+    host.reader = stream(host, "watch", function(message)
+        if message.client then
+            host.label, host.client = message.client, message.client
+            host.writer = writer(host)
+            for _, name in ipairs(message.hosts) do
+                local other = { id = name, label = name, client = message.client, remote = true }
+                table.insert(Servers.hosts, other)
+                connect(other, changed)
+            end
+        else
+            host.children = message.sessions
+        end
+        changed()
+    end, function()
+        if host.writer and not host.stopped then host.writer:closeInput() end
+        host.reader, host.children = nil, nil
+        if not host.remote and host == Servers.hosts[1] then Servers.stop() end
+        changed()
+    end)
+end
+
+function Servers.start(changed)
+    if #Servers.hosts == 0 then Servers.hosts[1] = { id = "local", label = "local" } end
+    for _, host in ipairs(Servers.hosts) do connect(host, changed) end
+end
+
+function Servers.select(row)
+    local host = row.host
+    if not host.writer then return hs.alert.show("Cannot reach Rex on " .. host.label) end
+    host.waiting = true
+    host.writer:setInput(hs.json.encode(row.target) .. "\n")
+end
+
+function Servers.stop()
+    for _, host in ipairs(Servers.hosts) do
+        host.stopped = true
+        if host.reader then host.reader:terminate() end
+        if host.writer then host.writer:closeInput() end
+    end
+    Servers.hosts = {}
+end
+
+return Servers

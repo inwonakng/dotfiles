@@ -1,5 +1,8 @@
 require("hs.ipc")
 
+local rexPicker = require("rex.picker")
+rexPicker.start()
+
 rift = require("rift")
 rift.start()
 
@@ -12,6 +15,7 @@ scroll.start()
 hints.start()
 
 hs.shutdownCallback = function()
+    rexPicker.stop()
     hints.stop()
     scroll.stop()
     editPopup.stop()

@@ -84,8 +84,7 @@ end
 
 local POPUP_BOUNDS = { 0.1, 0.075, 0.8, 0.85 } -- tmux popup was 80% x 85%
 
--- Popup panes are labelled "popup/<name>", matching auto-label.lua's
--- "<tab>/<program>" panes. Toggled popups used to be "popup-<name>".
+-- Toggled popups used to be labelled "popup-<name>".
 local function popup_label(name) return "popup/" .. name end
 local LEGACY_PREFIX = "popup-"
 local toggled = {} -- labels of the popups toggle_popup manages
