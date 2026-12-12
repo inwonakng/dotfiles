@@ -22,6 +22,7 @@ local redrawInterval = 0.15
 local navigation = {
     [hs.keycodes.map.h] = { -1, 0 }, [hs.keycodes.map.l] = { 1, 0 },
     [hs.keycodes.map.j] = { 0, 1 }, [hs.keycodes.map.k] = { 0, -1 },
+    [hs.keycodes.map.delete] = { 0, 0 }, -- Clear digits without moving the highlight.
 }
 for digit = 0, 9 do navigation[hs.keycodes.map[tostring(digit)]] = { digit = digit } end
 

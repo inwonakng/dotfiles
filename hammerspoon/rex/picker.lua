@@ -146,9 +146,16 @@ local function keypress(event)
         return false
     end
     local key = hs.keycodes.map[event:getKeyCode()]
+    local cmdOnly = flags.cmd and not (flags.ctrl or flags.alt or flags.shift)
     if key == "escape" or (flags.ctrl and key == "c") then
         close()
-    elseif flags.cmd and not (flags.ctrl or flags.alt or flags.shift) and key and key:match("^%d$") then
+    elseif cmdOnly and key == "delete" then
+        if s.digits then
+            s.digits = nil
+            if row then s.preferred = row.id end
+            update()
+        end
+    elseif cmdOnly and key and key:match("^%d$") then
         if event:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) ~= 0 then return true end
         s.showNumbers = true
         s.digits = (s.digits or "") .. key
