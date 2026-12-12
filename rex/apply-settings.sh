@@ -59,7 +59,9 @@ set_ client.setting.interface.tabs.count value=0
 set_ client.setting.interface.splits_focus.autobalance value=false
 
 echo "notifications"
-# No system notification when a program finishes; other done-status activity is unchanged.
-set_ client.setting.notifications.activity.status_done notifications=false
+# No system notifications or sounds for any program status; tab and Dock badge activity is unchanged.
+for status in working blocked error done; do
+  set_ "client.setting.notifications.activity.status_$status" notifications=false sound=false
+done
 
 echo "done"
