@@ -4,9 +4,9 @@ local Picker = {}
 local appID = "com.superlogical.rex"
 local state, watcher
 local rowHeight = 26
-local inputPadding = 8
+local inputInset, inputPadding = 10, 8
 local inputHeight = 16 + 2 * inputPadding
-local resultsY = inputHeight + 12
+local resultsY = inputInset + inputHeight + 12
 local text, muted, blue, gold = "#d7dbe7", "#98a2ba", "#91bdff", "#ffda80"
 
 local blinkInterval = 0.5
@@ -27,13 +27,16 @@ local function draw()
         return element
     end
     rect(0, 0, s.w, s.h, "#191b23", 12)
-    local input = line(18, inputPadding, s.w - 36, "> " .. s.query .. "▏", blue, nil, "truncateHead")
+    local width = s.w - 2 * inputInset
+    rect(inputInset, inputInset, width, inputHeight, "#7199ce", 7)
+    rect(inputInset + 1, inputInset + 1, width - 2, inputHeight - 2, "#242b39", 6)
+    local x, y = inputInset + 10, inputInset + inputPadding
+    local input = line(x, y, width - 20, s.query .. "▏", text, nil, "truncateHead")
     input.id = "input"
-    s.withCaret = input.text
+    s.withCaret = input.text:setStyle({ color = { hex = blue } }, -#"▏", -1)
     s.withoutCaret = input.text:setStyle({ color = { alpha = 0 } }, -#"▏", -1)
-    if not s.caretVisible then input.text = s.withoutCaret end
-    if s.query == "" then line(42, inputPadding, s.w - 60, "Search sessions, tabs, panes...", muted) end
-    rect(0, inputHeight, s.w, 1, "#393c48", 0)
+    input.text = s.caretVisible and s.withCaret or s.withoutCaret
+    if s.query == "" then line(x + 4, y, width - 24, "Search sessions, tabs, panes...", muted) end
     local cursor = s.cursor or 1
     s.top = math.max(1, cursor - s.limit + 1, math.min(s.top, cursor, #s.rows - s.limit + 1))
     for i = s.top, math.min(#s.rows, s.top + s.limit - 1) do
