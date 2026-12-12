@@ -34,7 +34,21 @@ end
 
 -- Publish only display data and stable IDs. Never write a pane's label.
 local sessions, panes = {}, {}
+local priority = { error = 4, blocked = 3, working = 2, done = 1 }
+local function strongest(items, field)
+  local best
+  for _, item in ipairs(items) do
+    local status = item[field]
+    if (priority[status] or 0) > (priority[best] or 0) then best = status end
+  end
+  return best
+end
+
 local function publish()
+  for _, session in ipairs(sessions) do
+    for _, tab in ipairs(session.children or {}) do tab.status = strongest(tab.children, "status") end
+    session.status = strongest(session.children or {}, "status")
+  end
   emit({ sessions = sessions })
 end
 
@@ -42,6 +56,13 @@ local function describe(pane, fg)
   local name = fg and fg.name ~= "login" and fg.name or "shell"
   pane.label = pane.custom or name
   pane.directory = fg and fg.cwd and fg.cwd:match("([^/]+)/*$")
+end
+
+local function program_status(session, block)
+  local result = rex.call("block.method", {
+    session_id = session, block_id = block, method = "program_status", args = {},
+  })
+  return strongest(result and result.records or {}, "state")
 end
 
 local function refresh(session)
@@ -61,6 +82,7 @@ local function refresh(session)
             session_id = session.id, block_id = b.block_id, method = "process", args = {},
           })
           describe(pane, p and p.foreground)
+          pane.status = program_status(session.id, b.block_id)
           panes[b.block_id] = pane
         end
         table.insert(tab.children, pane)
@@ -103,6 +125,18 @@ for _, event in ipairs({ "session_created", "session_destroyed", "session_moved"
 end
 rex.on("session_view_changed", schedule)
 rex.on("block_closed", function(ctx, ev) panes[ctx.block_id or ev.block_id] = nil end)
+-- A report can replace or clear only one of several records in a terminal.
+local function status_changed(ctx, ev)
+  local pane = panes[ctx.block_id or ev.block_id]
+  if not pane then return end
+  local status = program_status(ctx.session_id or ev.session_id, pane.id)
+  if status ~= pane.status then
+    pane.status = status
+    publish()
+  end
+end
+rex.on("terminal.program_status_changed", status_changed)
+rex.on("terminal.program_status_removed", status_changed)
 rex.on("terminal.process_changed", function(ctx, ev)
   local pane = panes[ctx.block_id or ev.block_id]
   if not pane then return end

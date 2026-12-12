@@ -9,6 +9,7 @@ local inputHeight = 16 + 2 * inputPadding
 local resultsY = inputInset + inputHeight + 12
 local text, muted, blue, gold = "#d7dbe7", "#98a2ba", "#91bdff", "#ffda80"
 
+local statusColors = { error = "#ff8080", blocked = gold, working = blue, done = "#a6d189" }
 local blinkInterval = 0.5
 
 -- AppKit's search template is the magnifyingglass SF Symbol. Tint it once
@@ -61,13 +62,15 @@ local function draw()
         if i == s.cursor then rect(10, y - 4, s.w - 20, rowHeight, "#354665", 4) end
         if row.target then
             line(x, y, 18, row.branch and (row.open and "▾" or "▸") or "·", muted)
+            local color = statusColors[row.status]
+            if color then rect(s.w - 100, y + 5, 8, 8, color, 4) end
             line(s.w - 82, y, 70, row.kind, muted)
             x = x + 18
         end
-        line(x, y, s.w - x - 90, row.label, row.target and text or blue, row.marks)
+        line(x, y, s.w - x - 108, row.label, row.target and text or blue, row.marks)
     end
     if #s.rows == 0 then line(18, resultsY, s.w - 36, "No matches", muted) end
-    local status = "↑↓ move   Tab fold   Ctrl-U/D half page   Enter select   Esc cancel"
+    local status = "↑↓ move  Tab fold  Shift-Tab all  Ctrl-U/D ½ page  Enter select  Esc cancel"
     for _, host in ipairs(servers.hosts) do
         if not host.children then status = host.label .. (host.reader and ": loading..." or ": offline") end
     end
@@ -123,6 +126,15 @@ local function keypress(event)
         move((key == "up" or key == "p") and -1 or 1)
     elseif flags.ctrl and (key == "u" or key == "d") then
         move(key == "u" and -1 or 1, true)
+    elseif key == "tab" and flags.shift then
+        local expand = false
+        for _, branch in ipairs(s.rows) do
+            if branch.target and branch.branch and not branch.open then expand = true; break end
+        end
+        s.expanded = { all = expand }
+        if row and not expand and row.kind == "pane" then row = row.parent end
+        s.preferred = row and row.id
+        update()
     elseif key == "tab" then
         if row and (row.branch or row.parent.target) then
             local branch = row.branch and row or row.parent

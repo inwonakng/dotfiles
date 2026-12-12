@@ -45,14 +45,17 @@ end
 return function(hosts, query, expanded, current, preferred)
     query = query:lower():gsub("%s", "")
     local rows, best, score = {}, nil, -1
+    local wanted = preferred
     local function visit(node, depth, parent, path, host)
         local label = node.label
         if node.directory and node.directory ~= label then label = label .. "  (" .. node.directory .. ")" end
         local row = { id = node.id, label = label, kind = kinds[depth], depth = depth,
-            parent = parent, host = host, offset = #path, marks = {} }
+            parent = parent, host = host, status = node.status, offset = #path, marks = {} }
         path = path .. label:lower()
         if depth == 2 then row.target = { session_id = node.id }
-        elseif depth == 3 then row.target = { session_id = parent.id, window_id = node.id }
+        elseif depth == 3 then
+            row.target = { session_id = parent.id, window_id = node.id }
+            if not preferred and query == "" and contains(node, current) then wanted = node.id end
         elseif depth == 4 then
             row.target = { session_id = parent.parent.id, window_id = parent.id, block_id = node.id }
         end
@@ -61,12 +64,13 @@ return function(hosts, query, expanded, current, preferred)
         local direct = hit and hit.pos > row.offset
         local show = query == "" or direct or (parent and parent.showChildren)
         local expand = expanded[node.id]
-        row.showChildren = expand == true or (depth == 1 and direct)
+        -- A session or host match shows its tabs. Pane matches can still open a tab.
+        row.showChildren = expand == true or (depth <= 2 and show) or (expanded.all and show)
         row.branch = node.children and #node.children > 0
         local position = #rows + 1
         rows[position] = row
         if row.branch then
-            if expand == nil then expand = depth ~= 3 or query ~= "" or contains(node, current) end
+            if expand == nil then expand = depth ~= 3 or expanded.all or query ~= "" end
             if expand then
                 for _, child in ipairs(node.children) do visit(child, depth + 1, row, path .. " ", host) end
             end
@@ -80,7 +84,6 @@ return function(hosts, query, expanded, current, preferred)
         end
     end
     for _, host in ipairs(hosts) do visit(host, 1, nil, "", host) end
-    local wanted = preferred or (query == "" and current)
     for i, row in ipairs(rows) do
         if row.target then
             if row.id == wanted then return rows, i end
