@@ -4,6 +4,9 @@ local Picker = {}
 local appID = "com.superlogical.rex"
 local state, watcher
 local rowHeight = 26
+local inputPadding = 8
+local inputHeight = 16 + 2 * inputPadding
+local resultsY = inputHeight + 12
 local text, muted, blue, gold = "#d7dbe7", "#98a2ba", "#91bdff", "#ffda80"
 
 local blinkInterval = 0.5
@@ -24,18 +27,18 @@ local function draw()
         return element
     end
     rect(0, 0, s.w, s.h, "#191b23", 12)
-    local input = line(18, 14, s.w - 36, "> " .. s.query .. "▏", blue, nil, "truncateHead")
+    local input = line(18, inputPadding, s.w - 36, "> " .. s.query .. "▏", blue, nil, "truncateHead")
     input.id = "input"
     s.withCaret = input.text
     s.withoutCaret = input.text:setStyle({ color = { alpha = 0 } }, -#"▏", -1)
     if not s.caretVisible then input.text = s.withoutCaret end
-    if s.query == "" then line(42, 14, s.w - 60, "Search sessions, tabs, panes...", muted) end
-    rect(0, 44, s.w, 1, "#393c48", 0)
+    if s.query == "" then line(42, inputPadding, s.w - 60, "Search sessions, tabs, panes...", muted) end
+    rect(0, inputHeight, s.w, 1, "#393c48", 0)
     local cursor = s.cursor or 1
     s.top = math.max(1, cursor - s.limit + 1, math.min(s.top, cursor, #s.rows - s.limit + 1))
     for i = s.top, math.min(#s.rows, s.top + s.limit - 1) do
         local row = s.rows[i]
-        local y, x = 56 + (i - s.top) * rowHeight, 18 + (row.depth - 1) * 22
+        local y, x = resultsY + (i - s.top) * rowHeight, 18 + (row.depth - 1) * 22
         if i == s.cursor then rect(10, y - 4, s.w - 20, rowHeight, "#354665", 4) end
         if row.target then
             line(x, y, 18, row.branch and (row.open and "▾" or "▸") or "·", muted)
@@ -44,7 +47,7 @@ local function draw()
         end
         line(x, y, s.w - x - 90, row.label, row.target and text or blue, row.marks)
     end
-    if #s.rows == 0 then line(18, 56, s.w - 36, "No matches", muted) end
+    if #s.rows == 0 then line(18, resultsY, s.w - 36, "No matches", muted) end
     local status = "↑↓ move   Tab fold   Ctrl-U/D half page   Enter select   Esc cancel"
     for _, host in ipairs(servers.hosts) do
         if not host.children then status = host.label .. (host.reader and ": loading..." or ": offline") end
@@ -143,8 +146,9 @@ local function open(_, params)
     local window = app:focusedWindow()
     if not window then return end
     local frame = window:frame()
-    local limit = math.max(3, math.min(18, (frame.h - 130) // rowHeight))
-    local w, h = math.min(700, frame.w - 30), 98 + limit * rowHeight
+    local fixedHeight = resultsY + 42 -- space for the footer
+    local limit = math.max(3, math.min(18, (frame.h - fixedHeight - 32) // rowHeight))
+    local w, h = math.min(700, frame.w - 30), fixedHeight + limit * rowHeight
     local canvas = hs.canvas.new({ x = frame.x + (frame.w - w) / 2, y = frame.y + (frame.h - h) / 2, w = w, h = h })
     canvas:level(hs.canvas.windowLevels.floating):behaviorAsLabels({ "canJoinAllSpaces", "transient" })
     state = { canvas = canvas, w = w, h = h, limit = limit, top = 1, current = params.block,
