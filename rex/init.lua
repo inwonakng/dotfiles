@@ -51,6 +51,9 @@ leader("shift+e", "pane.balance")
 leader("n", "client.tab.new")
 leader("]", "client.tab.next")
 leader("[", "client.tab.previous")
+for index = 1, 9 do
+  leader(tostring(index), "client.tab.goto", { index = index })
+end
 leader(".", "client.tab.move.forward")
 leader(",", "client.tab.move.backward")
 leader("shift+r", "client.tab.rename")
