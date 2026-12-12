@@ -50,14 +50,19 @@ local function basename(path)
   return path:match("([^/]+)/*$") or path
 end
 
--- Foreground program name and its directory, for one terminal block.
+-- The foreground process of one terminal block: whether Rex reported one,
+-- its program name (nil when unknown), and its directory.
 local function foreground(sid, block_id)
   local ok, p = pcall(call, "block.method", {
     session_id = sid, block_id = block_id, method = "process", args = {},
   })
   local fg = ok and p.foreground
-  if not fg then return nil end
-  return fg.name, fg.cwd
+  if not fg then return false end
+  -- login is the root-owned wrapper around the shell. It shows up in front
+  -- when Rex can't see the real program, so it names nothing useful; such
+  -- panes are named after their tab alone.
+  if fg.name == "login" then return true, nil, fg.cwd end
+  return true, fg.name, fg.cwd
 end
 
 local function relabel_session(sid)
@@ -71,10 +76,10 @@ local function relabel_session(sid)
     local ours = b.label == DEFAULT_LABEL or b.label == owned[b.block_id]
     local tab = tab_label[b.window_id]
     if ours and b.placement == "placed" and tab then
-      local program, cwd = foreground(sid, b.block_id)
-      if program then
+      local found, program, cwd = foreground(sid, b.block_id)
+      if found then
         if tab:match("^Window %x+$") then tab = basename(cwd) or tab end
-        local label = (tab .. "/" .. program):sub(1, MAX_LABEL)
+        local label = (program and tab .. "/" .. program or tab):sub(1, MAX_LABEL)
         if label ~= b.label then
           call("session.set_block_label", {
             session_id = sid, block_id = b.block_id, label = label,
