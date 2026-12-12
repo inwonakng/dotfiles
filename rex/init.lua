@@ -9,6 +9,13 @@
 
 require("helpers") -- custom actions ported from ../tmux/scripts
 
+-- Name panes "<tab>/<program>" so Go to Anything shows each pane's tab.
+-- Starts a watcher that keeps the names current; see auto-label.sh.
+do
+  local dir = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/")
+  rex.exec.start({ "bash", dir .. "/auto-label.sh" }, { detach = true })
+end
+
 ---------------------------------------------------------------------------
 -- Leader key, mirroring the tmux prefix (C-w) in ../tmux/tmux.conf.shared.
 -- C-w enters the one-shot "leader" mode; the next key runs one action.

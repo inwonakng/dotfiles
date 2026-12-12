@@ -83,7 +83,12 @@ end
 ---------------------------------------------------------------------------
 
 local POPUP_BOUNDS = { 0.1, 0.075, 0.8, 0.85 } -- tmux popup was 80% x 85%
-local POPUP_PREFIX = "popup-"
+
+-- Popup panes are labelled "popup/<name>", matching auto-label.lua's
+-- "<tab>/<program>" panes. Toggled popups used to be "popup-<name>".
+local function popup_label(name) return "popup/" .. name end
+local LEGACY_PREFIX = "popup-"
+local toggled = {} -- labels of the popups toggle_popup manages
 
 local function find_block(sid, pred)
   for _, b in ipairs(call("session.list_blocks", { session_id = sid }).blocks or {}) do
@@ -112,11 +117,16 @@ end
 
 local function toggle_popup(ctx, name, command)
   local sid = ctx.session_id
-  local label = POPUP_PREFIX .. name
+  local label = popup_label(name)
   local v = view(sid)
   local cur = current_window(v, ctx)
   if not cur then error("no current tab", 0) end
-  local b = find_block(sid, function(blk) return blk.label == label end)
+  local b = find_block(sid, function(blk)
+    return blk.label == label or blk.label == LEGACY_PREFIX .. name
+  end)
+  if b and b.label ~= label then
+    call("session.set_block_label", { session_id = sid, block_id = b.block_id, label = label })
+  end
 
   if not b then
     local opts = { cwd = block_cwd(ctx) }
@@ -144,6 +154,8 @@ for _, p in ipairs{
   { "mc", "Midnight Commander", { "mc" } },
 } do
   local name, title, command = p[1], p[2], p[3]
+  toggled[popup_label(name)] = true
+  toggled[LEGACY_PREFIX .. name] = true
   rex.action{
     name = "popup_" .. name,
     title = "Toggle Popup: " .. title,
@@ -159,7 +171,7 @@ rex.action{
   category = "Dotfiles",
   run = function(ctx)
     local b = ctx.block_id and find_block(ctx.session_id, by_id(ctx.block_id))
-    if b and b.label:sub(1, #POPUP_PREFIX) == POPUP_PREFIX then
+    if b and toggled[b.label] then
       hide_popup(ctx.session_id, b.block_id)
     else
       rex.client.queue("pane.minimize_floating")
@@ -239,7 +251,7 @@ rex.action{
       layout = shell_block({
         command = { "bash", "-ic", SCROLLBACK_SCRIPT, "bash", sid, bid },
         cwd = block_cwd(ctx),
-      }, "scrollback"),
+      }, popup_label("scrollback")),
     })
   end,
 }
