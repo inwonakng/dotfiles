@@ -6,6 +6,8 @@ local state, watcher
 local rowHeight = 26
 local text, muted, blue, gold = "#d7dbe7", "#98a2ba", "#91bdff", "#ffda80"
 
+local blinkInterval = 0.5
+
 local function draw()
     local s = state
     local elements = {}
@@ -17,10 +19,16 @@ local function draw()
         local styled = hs.styledtext.new(value, { font = { name = "Menlo", size = 14 }, color = { hex = color },
             paragraphStyle = { lineBreak = overflow or "truncateTail" } })
         for i in pairs(marks or {}) do styled = styled:setStyle({ color = { hex = gold } }, i, i) end
-        table.insert(elements, { type = "text", text = styled, frame = { x = x, y = y, w = w, h = 21 } })
+        local element = { type = "text", text = styled, frame = { x = x, y = y, w = w, h = 21 } }
+        table.insert(elements, element)
+        return element
     end
     rect(0, 0, s.w, s.h, "#191b23", 12)
-    line(18, 14, s.w - 36, "> " .. s.query .. "▏", blue, nil, "truncateHead")
+    local input = line(18, 14, s.w - 36, "> " .. s.query .. "▏", blue, nil, "truncateHead")
+    input.id = "input"
+    s.withCaret = input.text
+    s.withoutCaret = input.text:setStyle({ color = { alpha = 0 } }, -#"▏", -1)
+    if not s.caretVisible then input.text = s.withoutCaret end
     if s.query == "" then line(42, 14, s.w - 60, "Search sessions, tabs, panes...", muted) end
     rect(0, 44, s.w, 1, "#393c48", 0)
     local cursor = s.cursor or 1
@@ -54,6 +62,7 @@ end
 
 local function close()
     if not state then return end
+    state.blink:stop()
     state.keys:stop()
     state.canvas:delete()
     state = nil
@@ -118,6 +127,8 @@ local function keypress(event)
             if flags.ctrl or not str or str:find("%c") then return true end
             s.query = s.query .. str
         end
+        s.caretVisible = true
+        s.blink:setNextTrigger(blinkInterval)
         s.expanded, s.preferred = {}, nil
         update()
     end
@@ -138,6 +149,11 @@ local function open(_, params)
     canvas:level(hs.canvas.windowLevels.floating):behaviorAsLabels({ "canJoinAllSpaces", "transient" })
     state = { canvas = canvas, w = w, h = h, limit = limit, top = 1, current = params.block,
         query = "", expanded = {}, keys = hs.eventtap.new({ hs.eventtap.event.types.keyDown }, keypress) }
+    state.caretVisible = true
+    state.blink = hs.timer.doEvery(blinkInterval, function()
+        state.caretVisible = not state.caretVisible
+        canvas.input.text = state.caretVisible and state.withCaret or state.withoutCaret
+    end)
     update()
     state.keys:start()
     if not state.keys:isEnabled() then close(); hs.alert.show("Cannot intercept keys for Rex picker") end
