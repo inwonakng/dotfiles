@@ -179,12 +179,45 @@ rex.action{
   end,
 }
 
--- Skip focus changes within this session, then show the recovered tab.
+-- Rex for Mac's session IDs include the host. Walk its pane history to
+-- find the last distinct session, then restore our place before showing it
+-- so the next Back points here. At the end of history Back raises -10000.
+local LAST_SESSION_SCRIPT = [[
+tell application "Rex"
+  set origin to id of current session
+  set target to origin
+  set steps to 0
+  repeat while target is origin
+    try
+      perform "client.navigate.back"
+    on error number -10000
+      exit repeat
+    end try
+    set steps to steps + 1
+    set target to id of current session
+  end repeat
+  repeat steps times
+    perform "client.navigate.forward"
+  end repeat
+  if target is not origin then show session id target
+end tell
+]]
+
 rex.action{
   name = "last_session",
   title = "Go to Last Session",
   category = "Dotfiles",
   run = function(ctx)
+    local osascript = io.open("/usr/bin/osascript")
+    if osascript then
+      osascript:close()
+      local result, err = rex.exec({ "/usr/bin/osascript", "-e", LAST_SESSION_SCRIPT })
+      if not result then error(err, 0) end
+      if not result.ok then error(result.stderr, 0) end
+      return
+    end
+
+    -- Clients without AppleScript can still switch within one server.
     local r = call("focus_history.reverse", { not_session_id = ctx.session_id })
     if r.reversed then
       rex.client.queue("session.select", { session_id = r.session_id, window_id = r.window_id })
