@@ -62,6 +62,7 @@ leader("f", "client.navigate.forward")
 leader("shift+n", "session.new")
 leader("ctrl+n", "session.next")
 leader("ctrl+p", "session.previous")
+leader("shift+b", "last_session")
 leader("shift+s", "session.rename")
 leader("s", "session.switch")
 

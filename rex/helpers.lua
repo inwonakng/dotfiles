@@ -179,6 +179,19 @@ rex.action{
   end,
 }
 
+-- Skip focus changes within this session, then show the recovered tab.
+rex.action{
+  name = "last_session",
+  title = "Go to Last Session",
+  category = "Dotfiles",
+  run = function(ctx)
+    local r = call("focus_history.reverse", { not_session_id = ctx.session_id })
+    if r.reversed then
+      rex.client.queue("session.select", { session_id = r.session_id, window_id = r.window_id })
+    end
+  end,
+}
+
 ---------------------------------------------------------------------------
 -- Chat (replaces toggle-popup-chat.sh): a dedicated "chat" session running
 -- irssi. Toggling jumps there, or back to where you were.
