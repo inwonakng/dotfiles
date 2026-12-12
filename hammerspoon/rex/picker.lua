@@ -78,7 +78,7 @@ local function draw()
         if not host.children then status = host.label .. (host.reader and ": loading..." or ": offline") end
     end
     if s.showNumbers then
-        status = "Type a number and release Cmd to select"
+        status = "Type a number to highlight  Release Cmd, then press Enter to select"
         if s.digits and not s.cursor then status = "No entry " .. s.digits end
     end
     line(18, s.h - 30, s.w - 36, status, muted)
@@ -125,9 +125,10 @@ local function move(step, page)
     draw()
 end
 
-local function choose(row)
-    close()
-    if row then servers.select(row) end
+local function clearNumber(row)
+    state.digits = nil
+    if row then state.preferred = row.id end
+    update()
 end
 
 local function keypress(event)
@@ -138,8 +139,7 @@ local function keypress(event)
         if flags.cmd == s.showNumbers then return false end
         s.showNumbers = flags.cmd
         if not flags.cmd and s.digits then
-            s.digits = nil
-            if row then choose(row) else update() end
+            clearNumber(row)
         else
             draw()
         end
@@ -150,11 +150,7 @@ local function keypress(event)
     if key == "escape" or (flags.ctrl and key == "c") then
         close()
     elseif cmdOnly and key == "delete" then
-        if s.digits then
-            s.digits = nil
-            if row then s.preferred = row.id end
-            update()
-        end
+        if s.digits then clearNumber(row) end
     elseif cmdOnly and key and key:match("^%d$") then
         if event:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) ~= 0 then return true end
         s.showNumbers = true
@@ -165,7 +161,8 @@ local function keypress(event)
         close()
         return false
     elseif key == "return" or key == "padenter" then
-        choose(row)
+        close()
+        if row then servers.select(row) end
     elseif key == "up" or key == "down" or (flags.ctrl and (key == "p" or key == "n")) then
         move((key == "up" or key == "p") and -1 or 1)
     elseif flags.ctrl and (key == "u" or key == "d") then
