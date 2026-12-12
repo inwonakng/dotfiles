@@ -1,6 +1,7 @@
 -- Rift supplies membership; the overlay delegates selection to the native focus
 -- path and never activates an app while cycling. Card-sized previews are cached
--- across invocations and refreshed in the background on each open.
+-- across invocations and refreshed on each open by a helper process, so input
+-- never waits on a capture. Cards show the cached preview or icon meanwhile.
 require("hs.canvas")
 require("hs.eventtap")
 require("hs.keycodes")
@@ -8,15 +9,16 @@ require("hs.image")
 require("hs.screen")
 require("hs.styledtext")
 require("hs.timer")
-require("hs.window")
 require("hs.logger")
+local Capture = require("rift.window-capture")
 local Picker = {}
 Picker.__index = Picker
 local log = hs.logger.new("rift-picker", "info")
-local previewH, baseCardH, maxCardW, gap, padding = 110, 148, 300, 8, 10
--- A cached landscape preview is ~1 MB; bound the total across workspaces.
+local previewH, baseCardH, minCardW, maxCardW, gap, padding = 110, 148, 80, 300, 8, 10
+-- A decoded preview is ~0.3 MB at 2x; bound the total across workspaces.
 local cacheLimit = 32
 local headerH, footerH, maxRows = 30, 22, 4
+local redrawInterval = 0.15
 local navigation = {
     [hs.keycodes.map.h] = { -1, 0 }, [hs.keycodes.map.l] = { 1, 0 },
     [hs.keycodes.map.j] = { 0, 1 }, [hs.keycodes.map.k] = { 0, -1 },
@@ -34,7 +36,7 @@ local function packRows(entries, maxWidth)
         local size = entry.window.frame and entry.window.frame.size
         local ratio = size and size.width > 0 and size.height > 0 and size.width / size.height or 208 / previewH
         -- Keep extreme portrait/wide windows usable without dominating a row.
-        local width = math.min(maxWidth, math.max(80, math.min(maxCardW, math.floor(previewH * ratio + 0.5))))
+        local width = math.min(maxWidth, math.max(minCardW, math.min(maxCardW, math.floor(previewH * ratio + 0.5))))
         local row = rows[#rows]
         local spacing = #row.items > 0 and gap or 0
         if #row.items > 0 and row.width + spacing + width > maxWidth then
@@ -109,27 +111,10 @@ local function moveSelection(session, horizontal, vertical)
 end
 
 function Picker.new(request, select)
-    return setmetatable({ request = request, select = select, pressed = {},
+    local self = setmetatable({ request = request, select = select, pressed = {},
         previews = {}, cached = 0, clock = 0 }, Picker)
-end
-
--- Full-resolution captures are tens of MB each on Retina. Resample to the
--- largest card that can show this window (never upscale) before keeping it.
--- hs.image:setSize only relabels the image. An offscreen canvas renders at the
--- display's backing scale (2x pixels on Retina) and measured ~3x faster than
--- hs.image:bitmapRepresentation, which converts colour spaces.
-local function thumbnail(image)
-    local size = image:size()
-    if size.w <= 0 or size.h <= 0 then return nil end
-    local scale = math.max(maxCardW / size.w, previewH / size.h)
-    if scale >= 0.5 then return image end
-    local w, h = math.ceil(size.w * scale), math.ceil(size.h * scale)
-    local canvas = assert(hs.canvas.new({ x = 0, y = 0, w = w, h = h }))
-    canvas:appendElements({ type = "image", image = image, imageScaling = "scaleToFit",
-        frame = { x = 0, y = 0, w = w, h = h } })
-    local small = canvas:imageFromCanvas()
-    canvas:delete()
-    return small
+    self.capturer = Capture.new(function(id, image) self:captured(id, image) end)
+    return self
 end
 
 function Picker:remember(id, image)
@@ -155,10 +140,12 @@ function Picker:cancel(reason)
         log.i(("closed reason=%s visible=%s elapsed=%.0fms"):format(reason,
             tostring(self.canvas ~= nil), elapsedMs(self.session)))
     end
+    -- Captures already running still refresh the cache for the next open.
+    if self.session and self.session.requestedFirst then self.capturer:request({}, 0, 0, 1) end
     self.session = nil
     if self.keys then self.keys:stop(); self.keys = nil end
     if self.release then self.release:stop(); self.release = nil end
-    if self.capture then self.capture:stop(); self.capture = nil end
+    if self.redraw then self.redraw:stop(); self.redraw = nil end
     if self.canvas then self.canvas:delete(); self.canvas = nil end
 end
 
@@ -210,6 +197,8 @@ end
 function Picker:draw()
     local session = self.session
     if not session or not session.snapshot or session.released then return end
+    -- This draw includes every preview received so far.
+    if self.redraw then self.redraw:stop(); self.redraw = nil end
     local entries = session.snapshot.entries
     local screen = hs.screen.mainScreen():frame()
     local layout = arrange(session)
@@ -289,38 +278,49 @@ function Picker:draw()
             strokeWidth = selected and 2 or 1, roundedRectRadii = corners, frame = cardFrame })
     end
     self.canvas:replaceElements(table.unpack(elements)):show()
+    self.drawnAt = hs.timer.secondsSinceEpoch()
     session.first, session.last = first, last
 end
 
-function Picker:captureNext()
-    if self.capture then self.capture:stop(); self.capture = nil end
+-- Ask the helper for fresh previews of the visible page, once per page shown.
+function Picker:requestCaptures()
     local session = self.session
     if not session or not session.snapshot or session.released then return end
+    if session.requestedFirst == session.first then return end
+    session.requestedFirst = session.first
+    local ids = {}
     for index = session.first, session.last do
         local entry = session.snapshot.entries[index]
-        if not entry.captured then
-            -- Yield between windows: key release and cancellation must not wait
-            -- behind a whole workspace of potentially expensive image captures.
-            self.capture = hs.timer.doAfter(0.01, function()
-                self.capture = nil
-                if self.session ~= session then return end
-                entry.captured = true
-                local id = entry.window.window_server_id
-                local ok, preview = pcall(function()
-                    local image = hs.window.snapshotForID(id)
-                    return image and thumbnail(image)
-                end)
-                -- Uncapturable windows (protected, minimized, hidden) keep the last
-                -- cached preview, or their icon if there never was one.
-                if ok and preview then
-                    entry.preview = preview
-                    self:remember(id, preview)
-                    self:draw()
-                end
-                self:captureNext()
-            end)
-            return
+        if not entry.received then table.insert(ids, entry.window.window_server_id) end
+    end
+    local mode = hs.screen.mainScreen():currentMode()
+    self.capturer:request(ids, minCardW, previewH, mode and mode.scale or 2)
+end
+
+function Picker:captured(id, image)
+    if image then self:remember(id, image) end
+    local session = self.session
+    if not session or not session.snapshot then return end
+    local visible = false
+    for index, entry in ipairs(session.snapshot.entries) do
+        if entry.window.window_server_id == id then
+            -- Uncapturable windows (protected, minimized, hidden) keep the last
+            -- cached preview, or their icon if there never was one.
+            entry.received = true
+            if image then
+                entry.preview = image
+                visible = visible or (index >= session.first and index <= session.last)
+            end
         end
+    end
+    if visible and not self.redraw then
+        -- Results arrive every ~30 ms and a full redraw costs about that much
+        -- on the main thread. Batch them so input stays responsive meanwhile.
+        local wait = math.max(0, redrawInterval - (hs.timer.secondsSinceEpoch() - (self.drawnAt or 0)))
+        self.redraw = hs.timer.doAfter(wait, function()
+            self.redraw = nil
+            self:draw()
+        end)
     end
 end
 
@@ -330,7 +330,7 @@ function Picker:navigate(horizontal, vertical)
     if session.snapshot then
         moveSelection(session, horizontal, vertical)
         self:draw()
-        self:captureNext()
+        self:requestCaptures()
     else
         table.insert(session.moves, { horizontal, vertical })
     end
@@ -400,7 +400,7 @@ function Picker:step(direction, allWindows)
         else
             self:draw()
             log.i(("shown elapsed=%.0fms"):format(elapsedMs(session)))
-            self:captureNext()
+            self:requestCaptures()
         end
     end)
 end
@@ -440,11 +440,14 @@ function Picker:start()
         self.shortcut = nil
         error("Cannot intercept Cmd-Tab; check Hammerspoon Accessibility permission")
     end
+    -- Launch (and compile, if needed) now so the first open gets live previews.
+    self.capturer:start()
 end
 
 function Picker:stop()
     self:cancel("picker-stop")
     if self.shortcut then self.shortcut:stop(); self.shortcut = nil end
+    self.capturer:stop()
     self.pressed = {}
     self.previews, self.cached = {}, 0
 end
