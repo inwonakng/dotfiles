@@ -30,12 +30,6 @@ local function leader(key, action, args)
   rex.bind("leader/" .. key, action, args)
 end
 
--- A leader key that may change sessions: note the session first, for
--- leader B (last_session in helpers.lua).
-local function leader_tracked(key, action, args)
-  leader(key, "tracked", { action = action, args = args })
-end
-
 -- C-w C-w sends C-w to the terminal (tmux send-prefix).
 leader("ctrl+w", "pane.send_key", { key = "ctrl+w" })
 leader("shift+;", "client.palette.toggle") -- like tmux's ':' prompt
@@ -63,17 +57,18 @@ end
 leader(".", "client.tab.move.forward")
 leader(",", "client.tab.move.backward")
 leader("shift+r", "client.tab.rename")
-leader_tracked("w", "pane.go_to") -- tab/pane picker
-leader_tracked("b", "client.navigate.back") -- previous pane, across tabs and sessions
-leader_tracked("f", "client.navigate.forward")
+leader("w", "pane.go_to") -- tab/pane picker
+leader("b", "client.navigate.back") -- previous pane, across tabs and sessions
+leader("f", "client.navigate.forward")
+rex.bind("ctrl+cmd+[", "client.navigate.back")
+rex.bind("ctrl+cmd+]", "client.navigate.forward")
 
 -- Sessions
-leader_tracked("shift+n", "session.new")
-leader_tracked("ctrl+n", "session.next")
-leader_tracked("ctrl+p", "session.previous")
+leader("shift+n", "session.new")
+leader("ctrl+n", "session.next")
+leader("ctrl+p", "session.previous")
 leader("shift+s", "session.rename")
-leader_tracked("s", "session.switch")
-leader("shift+b", "last_session") -- previous session, across hosts (tmux switch-client -l)
+leader("s", "session.switch")
 
 -- Copy, paste, scrollback
 leader("v", "pane.copy_mode.enter")
