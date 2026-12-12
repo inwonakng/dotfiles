@@ -185,12 +185,14 @@ rex.action{
 ---------------------------------------------------------------------------
 
 local CHAT_LABEL = "chat"
+local remember_session -- defined under "Last session" below
 
 rex.action{
   name = "chat_session",
   title = "Toggle Chat Session",
   category = "Dotfiles",
   run = function(ctx)
+    remember_session(ctx)
     local chat
     for _, s in ipairs(call("session.list", {}).sessions or {}) do
       if s.label == CHAT_LABEL then chat = s.session_id end
@@ -399,5 +401,146 @@ rex.action{
     call("session.move_block", {
       session_id = sid, block_id = ctx.block_id, anchor_block_id = target.focused_block_id,
     })
+  end,
+}
+
+---------------------------------------------------------------------------
+-- Last session (tmux switch-client -l), across hosts. Rex has no event for
+-- the app showing another session, so the session-switching leader keys go
+-- through `tracked`, which notes the session they leave. last_session then
+-- jumps to the session before the current one, and back on the next press.
+--
+-- Config actions run on this machine even for a remote session, and the app
+-- looks up a queued session.select only on this machine's server. A session
+-- on another host is shown by asking the app, through that host's server,
+-- with client.perform while the action runs (afterwards, the app may pick
+-- another window).
+---------------------------------------------------------------------------
+
+local LAST_SESSION_FILE = (os.getenv("XDG_STATE_HOME")
+  or ((os.getenv("HOME") or "") .. "/.local/state")) .. "/rex/last-session.json"
+
+-- client_id -> { current = place, previous = place }, where a place is
+-- { session_id = ID, host = label } and host is absent for this machine.
+local function load_places()
+  local f = io.open(LAST_SESSION_FILE)
+  if not f then return {} end
+  local ok, data = pcall(rex.json.decode, f:read("*a"))
+  f:close()
+  return ok and type(data) == "table" and data or {}
+end
+
+local function save_places(all)
+  local f = io.open(LAST_SESSION_FILE, "w")
+  if not f then
+    rex.exec({ "mkdir", "-p", (LAST_SESSION_FILE:match("^(.*)/")) })
+    f = io.open(LAST_SESSION_FILE, "w")
+  end
+  if not f then rex.log("warn", "last_session: cannot write " .. LAST_SESSION_FILE); return end
+  f:write(rex.json.encode(all))
+  f:close()
+end
+
+local function same_place(a, b)
+  return a ~= nil and b ~= nil and a.session_id == b.session_id and (a.host or "") == (b.host or "")
+end
+
+-- Note the session ctx is in. Returns the client's places and all of them.
+function remember_session(ctx)
+  local all = load_places()
+  if not (ctx.client_id and ctx.session_id) then return nil, all end
+  local mine = all[ctx.client_id] or {}
+  local here = { session_id = ctx.session_id, host = ctx.server }
+  if not same_place(mine.current, here) then
+    mine.previous, mine.current = mine.current, here
+    all[ctx.client_id] = mine
+    save_places(all)
+  end
+  return mine, all
+end
+
+-- Run a client action, after noting the session it may leave.
+rex.action{
+  name = "tracked",
+  title = "Run Action, Remembering This Session",
+  category = "Dotfiles",
+  args = { action = "string", args = "object?" },
+  run = function(ctx, args)
+    remember_session(ctx)
+    rex.client.queue(args.action, args.args)
+  end,
+}
+
+local function session_label(sessions, id)
+  for _, s in ipairs(sessions or {}) do
+    if s.session_id == id then return s.label or id end
+  end
+end
+
+-- This app's client ID on another server: its app client with the same label.
+local function app_client_on(srv, host, ctx)
+  local me = rex.client.inspect{ client_id = ctx.client_id }
+  local label = me and me.client and me.client.info and me.client.info.label
+  local res, err = srv.call("client.list", {})
+  if not res then error(host .. ": " .. tostring(err), 0) end
+  local found
+  for _, c in ipairs(res.clients or {}) do
+    local info = c.info or {}
+    if info.kind == "app" and info.label == label and c.connection_state ~= "lost" then
+      if found then
+        error("more than one Rex app on " .. host .. " is labelled " .. tostring(label), 0)
+      end
+      found = c.client_id
+    end
+  end
+  if not found then error("this Rex app is not connected to " .. host, 0) end
+  return found
+end
+
+rex.action{
+  name = "last_session",
+  title = "Go to Last Session",
+  category = "Dotfiles",
+  run = function(ctx)
+    local mine, all = remember_session(ctx)
+    local target = mine and mine.previous
+    if not target then error("no previous session yet", 0) end
+    local where = target.host or "this machine"
+
+    local function forget()
+      mine.previous = nil
+      save_places(all)
+    end
+
+    if target.host then
+      local ok, srv = pcall(rex.server, target.host)
+      if not ok then error("not connected to " .. target.host, 0) end
+      local list, err = srv.call("session.list", {})
+      if not list then error(target.host .. ": " .. tostring(err), 0) end
+      if not session_label(list.sessions, target.session_id) then
+        forget()
+        error("the last session on " .. where .. " is gone", 0)
+      end
+      local res, perr = srv.call("client.perform", {
+        client_id = app_client_on(srv, target.host, ctx),
+        action = "session.select",
+        args = { session_id = target.session_id },
+      })
+      if not res then error(target.host .. ": " .. tostring(perr), 0) end
+    else
+      -- rex.call reaches this machine's server only when the current
+      -- session is here too. Otherwise the app reports a missing session.
+      if not ctx.server then
+        local list = rex.call("session.list", {})
+        if list and not session_label(list.sessions, target.session_id) then
+          forget()
+          error("the last session on " .. where .. " is gone", 0)
+        end
+      end
+      rex.client.queue("session.select", { session_id = target.session_id })
+    end
+
+    mine.previous, mine.current = mine.current, target
+    save_places(all)
   end,
 }
