@@ -9,18 +9,6 @@
 
 require("helpers") -- custom actions ported from ../tmux/scripts
 
--- Open the Mac overlay without taking keyboard focus away from Rex.
-rex.action{
-  name = "pick_target",
-  title = "Go to Session, Tab or Pane",
-  category = "Dotfiles",
-  run = function(ctx)
-    local url = "hammerspoon://rex-picker?block=" .. (ctx.block_id or "")
-    local result = rex.exec({ "/usr/bin/open", "-g", url })
-    if not result or not result.ok then rex.client.queue("pane.go_to") end
-  end,
-}
-
 ---------------------------------------------------------------------------
 -- Leader key, mirroring the tmux prefix (C-w) in ../tmux/tmux.conf.shared.
 -- C-w enters the one-shot "leader" mode; the next key runs one action.
@@ -67,7 +55,7 @@ end
 leader(".", "client.tab.move.forward")
 leader(",", "client.tab.move.backward")
 leader("shift+r", "client.tab.rename")
-leader("w", "pick_target")
+leader("w", "client.sidebar.filter.focus") -- type to filter sidebar tabs
 -- cmd+[ / cmd+]: focus history across tabs and sessions (replaces Rex's
 -- default pane.focus_previous/next, which cycle panes in layout order).
 rex.bind("cmd+[", "client.navigate.back")
