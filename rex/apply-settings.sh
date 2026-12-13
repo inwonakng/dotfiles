@@ -58,6 +58,13 @@ set_ client.setting.interface.tabs.count value=0
 # Keep requested split sizes (e.g. pi-console's 34-column sidebar) instead of evening panes out.
 set_ client.setting.interface.splits_focus.autobalance value=false
 
+echo "quick terminal"
+# Hammerspoon's Ctrl-O editor runs in the quick terminal; hide its traffic lights
+# and pane header. There is no CLI action for this one, so it is written to
+# Rex's preferences and takes effect the next time Rex launches.
+echo "  Workspace.quickTerminalToolbarBehavior hidden (applies after relaunching Rex)"
+defaults write com.superlogical.rex Workspace.quickTerminalToolbarBehavior -string hidden
+
 echo "notifications"
 # No system notifications or sounds for any program status; tab and Dock badge activity is unchanged.
 for status in working blocked error done; do
