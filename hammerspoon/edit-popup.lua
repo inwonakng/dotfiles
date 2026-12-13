@@ -32,17 +32,9 @@ end
 
 local function run(path, args, callback)
     local task
-    -- Drain output as it arrives: without a streaming callback, hs.task only
-    -- reads at exit, so a child that fills the pipe (e.g. a large `defaults
-    -- export`) blocks forever.
-    local out, err = {}, {}
     task = hs.task.new(path, function(code, stdout, stderr)
         tasks[task] = nil
-        table.insert(out, stdout or ""); table.insert(err, stderr or "")
-        callback(code, table.concat(out), table.concat(err))
-    end, function(_, stdout, stderr)
-        table.insert(out, stdout or ""); table.insert(err, stderr or "")
-        return true
+        callback(code, stdout, stderr)
     end, args)
     if not task then callback(-1, "", "Cannot create task: " .. path); return end
     tasks[task] = true
@@ -334,19 +326,37 @@ local function finish(session)
 end
 
 -- The quick terminal shows one remembered window of its own session; Rex only
--- records which one in its preferences.
-local function quickTerminalWindow(callback)
-    run("/usr/bin/defaults", { "export", rexID, "-" }, function(code, stdout, stderr)
-        if code ~= 0 then callback(nil, "Cannot read Rex preferences: " .. stderr); return end
-        local ok, tab = pcall(function()
-            local value = hs.plist.readString(stdout)["QuickTerminal.tab.v1"]
-            return hs.json.decode(value)
-        end)
-        if not ok or type(tab) ~= "table" or type(tab.sessionID) ~= "table"
-            or type(tab.sessionID.sessionID) ~= "string" or type(tab.windowID) ~= "string" then
-            callback(nil, "Cannot find the window of Rex's quick terminal."); return
-        end
-        callback(tab.sessionID.sessionID, tab.windowID)
+-- records which one in its preferences. Read the file directly: it is too big
+-- for hs.task output, and cfprefsd may write it a moment after the panel opens.
+local function quickTerminalWindow()
+    local ok, tab = pcall(function()
+        local prefs = hs.plist.read(os.getenv("HOME") .. "/Library/Preferences/" .. rexID .. ".plist")
+        return hs.json.decode(prefs["QuickTerminal.tab.v1"])
+    end)
+    if ok and type(tab) == "table" and type(tab.sessionID) == "table"
+        and type(tab.sessionID.sessionID) == "string" and type(tab.windowID) == "string" then
+        return tab.sessionID.sessionID, tab.windowID
+    end
+end
+
+local function startEditor(session, command, deadline)
+    local rexSession, window = quickTerminalWindow()
+    local function retry(message)
+        if hs.timer.secondsSinceEpoch() >= deadline then fail(session, message); return end
+        later(0.1, function() if active == session then startEditor(session, command, deadline) end end)
+    end
+    if not rexSession then retry("Cannot find the window of Rex's quick terminal."); return end
+    session.rex = rexSession
+    api(session, "session.new_split", { window_id = window, direction = "vertical", side = "after",
+        focus = true, layout = { block = { flavor = "com.superlogical.terminal.shell", label = "edit-popup",
+            options = { command = command, cwd = session.directory } } } }, function(split, err)
+        if active ~= session then return end
+        if err then retry(err); return end -- e.g. a stale window ID
+        session.block = split.block_ids and split.block_ids[1]
+        if not session.block then fail(session, "Rex did not start the editor."); return end
+        -- Returns once edit-popup.sh, which writes the result, exits.
+        run(rexPath, { "wait", "-s", session.rex, session.block }, function() finish(session) end)
+        focusEditor(session)
     end)
 end
 
@@ -367,22 +377,7 @@ local function openEditor(session, command)
         -- Open the panel first: it refocuses its last pane as it appears,
         -- which would steal focus from (and unzoom) an editor created earlier.
         showQuickTerminal(session, true, function()
-            quickTerminalWindow(function(rexSession, window)
-                if active ~= session then return end
-                if not rexSession then fail(session, window); return end
-                session.rex = rexSession
-                api(session, "session.new_split", { window_id = window, direction = "vertical", side = "after",
-                    focus = true, layout = { block = { flavor = "com.superlogical.terminal.shell", label = "edit-popup",
-                        options = { command = command, cwd = session.directory } } } }, function(split, splitErr)
-                    if active ~= session then return end
-                    if splitErr then fail(session, splitErr); return end
-                    session.block = split.block_ids and split.block_ids[1]
-                    if not session.block then fail(session, "Rex did not start the editor."); return end
-                    -- Returns once edit-popup.sh, which writes the result, exits.
-                    run(rexPath, { "wait", "-s", session.rex, session.block }, function() finish(session) end)
-                    focusEditor(session)
-                end)
-            end)
+            startEditor(session, command, hs.timer.secondsSinceEpoch() + 2)
         end)
     end)
 end

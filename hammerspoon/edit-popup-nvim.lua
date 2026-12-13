@@ -21,8 +21,13 @@ vim.api.nvim_create_autocmd("CmdlineLeave", {
             or vim.api.nvim_get_current_buf() ~= buffer then return end
         local ok, command = pcall(vim.api.nvim_parse_cmd, vim.fn.getcmdline(), {})
         applying = ok and applyCommands[command.cmd] == true and command.nextcmd == ""
-        -- A failed write/quit must not authorize a later :q!.
-        vim.schedule(function() applying = false end)
+        -- A failed write/quit must not authorize a later quit. Reset once Neovim
+        -- is idle again, not via vim.schedule: write hooks that vim.wait (e.g.
+        -- format-on-save) run scheduled callbacks before :wq gets to quit.
+        if applying then
+            vim.api.nvim_create_autocmd("SafeState", { group = group, once = true,
+                callback = function() applying = false end })
+        end
     end,
 })
 vim.keymap.set("n", "ZZ", function()
