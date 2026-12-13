@@ -16,6 +16,7 @@ local function handle_target(target)
   if target.close_tab then
     -- Without a window ID Rex would close the active tab instead.
     assert(target.session_id and target.window_id, "Missing tab target")
+    call("session.attach", { session_id = target.session_id })
     call("session.close_window", { session_id = target.session_id, window_id = target.window_id })
     return
   end
