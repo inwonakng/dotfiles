@@ -32,9 +32,17 @@ end
 
 local function run(path, args, callback)
     local task
+    -- Drain output as it arrives: without a streaming callback, hs.task only
+    -- reads at exit, so a child that fills the pipe (e.g. a large `defaults
+    -- export`) blocks forever.
+    local out, err = {}, {}
     task = hs.task.new(path, function(code, stdout, stderr)
         tasks[task] = nil
-        callback(code, stdout, stderr)
+        table.insert(out, stdout or ""); table.insert(err, stderr or "")
+        callback(code, table.concat(out), table.concat(err))
+    end, function(_, stdout, stderr)
+        table.insert(out, stdout or ""); table.insert(err, stderr or "")
+        return true
     end, args)
     if not task then callback(-1, "", "Cannot create task: " .. path); return end
     tasks[task] = true
