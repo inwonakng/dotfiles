@@ -961,16 +961,22 @@ local returnTo = {}
 local function summonWindow(target, resolve, uninterrupted)
     local origin = focusedId()
     local here, stash
+    local floatingPids = {}
     for _, workspace in ipairs(query("workspaces")) do
         if workspace.is_active then here = workspace end
         if workspace.name == "stash" then stash = workspace end
+        for _, window in ipairs(workspace.windows) do
+            if window.is_floating and window.window_server_id then
+                floatingPids[window.window_server_id] = window.id.pid
+            end
+        end
     end
     assert(here and stash, "Reload Rift to enable the stash workspace")
     assert(here.id ~= stash.id, "Leave the stash workspace before summoning")
     if not uninterrupted() or focusedId() ~= origin then return end
     local previous = nativeFocused(here.windows)
     local screen = hs.screen.mainScreen()
-    local native, configure = resolve(target, run, sleep, uninterrupted)
+    local native, configure = resolve(target, run, sleep, uninterrupted, floatingPids)
     local id = assert(native:id(), "Rex window closed")
     local pid = native:application():pid()
     if not uninterrupted() then return end
@@ -984,6 +990,8 @@ local function summonWindow(target, resolve, uninterrupted)
                 for _, window in ipairs(workspace.windows) do
                     if window.window_server_id == id and window.id.pid == pid
                         and (not waitForFloat or window.is_floating) then
+                        -- Only a newly created window may be converted from tiled to floating.
+                        assert(configure or window.is_floating, "Rex window is no longer floating")
                         return window, workspace
                     end
                 end

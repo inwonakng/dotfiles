@@ -11,8 +11,9 @@ local function matches(title, label)
     return title == label or title:sub(-#label - 3) == " - " .. label
 end
 
-local function findWindow(app, target, sessions)
-    local found, fallback
+local function findWindow(app, target, sessions, floatingPids)
+    local found, openSession, fallback
+    local pid = app:pid()
     local windows = app:allWindows()
     for _, session in ipairs(sessions) do
         local label = session.label
@@ -20,14 +21,19 @@ local function findWindow(app, target, sessions)
             fallback = fallback or session
             for _, window in ipairs(windows) do
                 if window:isStandard() and matches(window:title(), label) then
-                    if window:id() == remembered[target] then return window, session end
-                    found = found or { window, session }
+                    -- A tiled window identifies a session to attach to, never a window to move.
+                    openSession = openSession or session
+                    local id = window:id()
+                    if floatingPids[id] == pid then
+                        if id == remembered[target] then return window, session end
+                        found = found or { window, session }
+                    end
                 end
             end
         end
     end
     if found then return table.unpack(found) end
-    return nil, fallback
+    return nil, openSession or fallback
 end
 
 local function waitFor(sleep, check, message)
@@ -40,7 +46,7 @@ local function waitFor(sleep, check, message)
     error(message, 0)
 end
 
-local function resolve(target, run, sleep, uninterrupted)
+local function resolve(target, run, sleep, uninterrupted, floatingPids)
     local app = hs.application.get(appID)
     if not app then
         assert(hs.application.launchOrFocusByBundleID(appID), "Cannot launch Rex")
@@ -54,7 +60,7 @@ local function resolve(target, run, sleep, uninterrupted)
         return json({ "ls", "--json" }).sessions or {}
     end
     local before = sessions()
-    local window, session = findWindow(app, target, before)
+    local window, session = findWindow(app, target, before, floatingPids)
     if window then
         remembered[target] = window:id()
         return window
@@ -117,7 +123,7 @@ local function resolve(target, run, sleep, uninterrupted)
                 elseif target == "chat" then
                     run(rex, { "new", target, "--cwd", os.getenv("HOME"), "--", "irssi" })
                 end
-                session = select(2, findWindow(app, target, sessions()))
+                session = select(2, findWindow(app, target, sessions(), floatingPids))
                 assert(session, "Rex session did not start: " .. target)
             end
             -- session.select is scoped to the starter, but the Mac client can
