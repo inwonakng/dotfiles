@@ -6,6 +6,11 @@ vim.pack.add({
 	"https://github.com/saghen/blink.lib",
 })
 
+local cargo_bin = vim.fn.expand("~/.cargo/bin")
+if vim.fn.executable("cargo") == 0 and vim.fn.isdirectory(cargo_bin) == 1 then
+	vim.env.PATH = cargo_bin .. ":" .. vim.env.PATH
+end
+
 local cmp = require("blink.cmp")
 cmp.build():pwait()
 
