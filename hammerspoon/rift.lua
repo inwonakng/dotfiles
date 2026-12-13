@@ -955,15 +955,18 @@ function M.toggleAllFloating()
     end)
 end
 
--- Remember the invoking window separately for each Rex shortcut.
+-- Move the specific native window, never whichever one happens to have focus
+-- when the CLI runs. Parking preserves the session and its running programs.
 local returnTo = {}
 local function summonWindow(target, resolve, uninterrupted)
     local origin = focusedId()
-    local here
+    local here, stash
     for _, workspace in ipairs(query("workspaces")) do
-        if workspace.is_active then here = workspace; break end
+        if workspace.is_active then here = workspace end
+        if workspace.name == "stash" then stash = workspace end
     end
-    assert(here, "Cannot find the active Rift workspace")
+    assert(here and stash, "Reload Rift to enable the stash workspace")
+    assert(here.id ~= stash.id, "Leave the stash workspace before summoning")
     if not uninterrupted() or focusedId() ~= origin then return end
     local previous = nativeFocused(here.windows)
     local screen = hs.screen.mainScreen()
@@ -992,24 +995,20 @@ local function summonWindow(target, resolve, uninterrupted)
     end
     local window, source = locate()
     if not uninterrupted() then return end
+    local function move(to)
+        cli({ "execute", "workspace", "move-window", tostring(to.index), tostring(window.id.idx) })
+    end
     if origin == id and source.id == here.id and window.is_floating then
         if focusedId() ~= id then return end
-        -- Moving a float off-workspace makes Rift raise another float. Focus
-        -- the origin first and minimize only this Rex window instead.
-        local back = History.find(source.windows, returnTo[target])
-        if back then
-            local revision = workspaceRevision
-            local restored = focus(back, nil, here.id, uninterrupted)
-            if not uninterrupted() or revision ~= workspaceRevision then return end
-            if not restored and focusedId() ~= id then return end
-        end
-        assert(native:minimize(), "Cannot minimize Rex window")
+        move(stash)
+        local back = returnTo[target]
         returnTo[target] = nil
+        if back and uninterrupted() then focus(back, nil, here.id, uninterrupted) end
         return
     end
     if origin ~= id then returnTo[target] = previous end
     if source.id ~= here.id then
-        cli({ "execute", "workspace", "move-window", tostring(here.index), tostring(window.id.idx) })
+        move(here)
         window, source = locate()
         assert(window and source.id == here.id, "Cannot bring the Rex window here")
     end

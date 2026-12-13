@@ -19,8 +19,7 @@ local function findWindow(app, target, sessions)
         if label == target or (target == "agents" and label:match("^agents%-.+")) then
             fallback = fallback or session
             for _, window in ipairs(windows) do
-                -- Minimized Rex windows can lose their standard AX subrole.
-                if (window:isStandard() or window:isMinimized()) and matches(window:title(), label) then
+                if window:isStandard() and matches(window:title(), label) then
                     if window:id() == remembered[target] then return window, session end
                     found = found or { window, session }
                 end
