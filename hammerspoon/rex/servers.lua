@@ -36,6 +36,7 @@ end
 local function showError(message)
     log.e(message)
     message = message:gsub("^session%.close_window:%s*", "Could not close tab:\n")
+    message = message:gsub("^session%.destroy:%s*", "Could not close session:\n")
     local lines = {}
     for line in message:gmatch("[^\n]+") do
         local part = line
@@ -128,9 +129,14 @@ function Servers.select(row)
     send(row.host, row.target)
 end
 
-function Servers.closeTab(row)
-    if row.kind ~= "tab" or not row.host.live then return false end
-    return send(row.host, { close_tab = true, session_id = row.target.session_id, window_id = row.target.window_id })
+function Servers.closeTarget(row)
+    if not row.host.live then return false end
+    if row.kind == "session" then
+        return send(row.host, { close_session = true, session_id = row.target.session_id, revision = row.revision })
+    elseif row.kind == "tab" then
+        return send(row.host, { close_tab = true, session_id = row.target.session_id, window_id = row.target.window_id })
+    end
+    return false
 end
 
 function Servers.stop()

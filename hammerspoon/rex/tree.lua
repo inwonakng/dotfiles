@@ -52,7 +52,9 @@ return function(hosts, query, expanded, current, preferred)
         local row = { id = node.id, label = label, kind = kinds[depth], depth = depth,
             parent = parent, host = host, status = node.status, offset = #path, marks = {} }
         path = path .. label:lower()
-        if depth == 2 then row.target = { session_id = node.id }
+        if depth == 2 then
+            row.target = { session_id = node.id }
+            row.tabs, row.revision = node.children, node.revision
         elseif depth == 3 then
             row.target = { session_id = parent.id, window_id = node.id }
             row.panes = node.children

@@ -31,6 +31,19 @@ do
     icon:delete()
 end
 
+local function closePrompt(row)
+    if row.kind == "session" then
+        local tabs, panes = #row.tabs, 0
+        if tabs == 0 then return ('Close empty session "%s"?'):format(row.label) end
+        for _, tab in ipairs(row.tabs) do panes = panes + #tab.children end
+        return ('Close session "%s"?  %d %s, %d %s'):format(row.label,
+            tabs, tabs == 1 and "tab" or "tabs", panes, panes == 1 and "pane" or "panes")
+    end
+    local labels = {}
+    for _, pane in ipairs(row.panes) do table.insert(labels, pane.label) end
+    return ('Close tab "%s"?  %s'):format(row.label, table.concat(labels, ", "))
+end
+
 local function draw()
     local s = state
     local elements = {}
@@ -90,11 +103,13 @@ local function draw()
     end
     if #s.rows == 0 then line(18, resultsY, s.w - 36, "No matches", muted) end
     local status = "↑↓: move   Tab: fold   ⇧Tab: all   Ctrl-U/D: ½ page"
-    local actions = "Enter: select   Ctrl-X: close tab   Esc: quit"
+    local selected = s.rows[s.cursor]
+    local actions = "Enter: select   Esc: quit"
+    if selected and (selected.kind == "session" or selected.kind == "tab") then
+        actions = "Enter: select   Ctrl-X: close " .. selected.kind .. "   Esc: quit"
+    end
     if s.confirm then
-        local tab, labels = s.rows[s.cursor], {}
-        for _, pane in ipairs(tab.panes) do table.insert(labels, pane.label) end
-        status = ('Close tab "%s"?  %s'):format(tab.label, table.concat(labels, ", "))
+        status = closePrompt(selected)
         actions = "Enter/y: close   Esc/n: cancel"
     elseif s.showNumbers then
         status = "Cmd + number: highlight"
@@ -111,11 +126,12 @@ local function update()
     if not state or state.digits then return end
     local s = state
     s.rows, s.cursor = tree(servers.hosts, s.query, s.expanded, s.current, s.preferred)
-    -- A refresh must never transfer a confirmation to a different tab.
+    -- A refresh must never transfer confirmation to another target or layout.
     if s.confirm then
         local row = s.rows[s.cursor]
         if not row or row.host ~= s.confirm.host or row.id ~= s.confirm.id
-            or row.parent.id ~= s.confirm.parent.id or not row.host.live then
+            or row.parent.id ~= s.confirm.parent.id or not row.host.live
+            or row.revision ~= s.confirm.revision then
             s.confirm = nil
         end
     end
@@ -161,10 +177,10 @@ local function clearNumber(row)
     update()
 end
 
-local function adjacentTab(s)
+local function adjacentTarget(s, kind)
     local previous
     for i, row in ipairs(s.rows) do
-        if row.kind == "tab" then
+        if row.kind == kind then
             if i > s.cursor then return row.id end
             if i < s.cursor then previous = row.id end
         end
@@ -197,16 +213,18 @@ local function keypress(event)
             s.confirm = nil
             draw()
         elseif (enter or key == "y") and not (flags.cmd or flags.ctrl or flags.alt) then
-            if servers.closeTab(s.confirm) then s.preferred = adjacentTab(s) end
+            if servers.closeTarget(s.confirm) then s.preferred = adjacentTarget(s, s.confirm.kind) end
             s.confirm = nil
             update()
         end
     elseif key == "escape" or (flags.ctrl and key == "c") then
         close()
     elseif flags.ctrl and key == "x" and not (flags.cmd or flags.alt or flags.shift) then
-        if row and row.kind == "tab" then
+        if row and (row.kind == "tab" or row.kind == "session") then
             if not row.host.live then
-                hs.alert.show("Cannot close a tab while " .. row.host.label .. " is reconnecting")
+                hs.alert.show("Cannot close a " .. row.kind .. " while " .. row.host.label .. " is reconnecting")
+            elseif row.kind == "session" and not row.revision then
+                hs.alert.show("Session layout unavailable")
             else
                 s.confirm, s.preferred = row, row.id
                 draw()

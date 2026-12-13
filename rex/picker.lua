@@ -13,6 +13,17 @@ local function emit(message)
 end
 
 local function handle_target(target)
+  if target.close_session then
+    assert(target.session_id and target.revision and not target.window_id and not target.block_id, "Invalid session target")
+    local args = { session_id = target.session_id }
+    call("session.attach", args)
+    -- Don't destroy a session that gained tabs while the picker was stale.
+    if call("session.view", args).revision ~= target.revision then
+      error("Session changed. Please confirm again.", 0)
+    end
+    call("session.destroy", args)
+    return
+  end
   if target.close_tab then
     -- Without a window ID Rex would close the active tab instead.
     assert(target.session_id and target.window_id, "Missing tab target")
@@ -75,6 +86,7 @@ end
 local function refresh(session)
   local v = rex.call("session.view", { session_id = session.id })
   if not v then return end -- closed while the layout was settling
+  session.revision = v.revision
   session.children = {}
   for _, w in ipairs(v.windows or {}) do
     local tab = { id = w.window_id, label = w.label, children = {} }
