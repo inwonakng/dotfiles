@@ -148,6 +148,8 @@ rex.action{
 
 ---------------------------------------------------------------------------
 -- Move the pane to an edge of its tab, spanning it (vim's <C-w>H/J/K/L).
+-- It joins the panes lined up along that axis as an equal member: with k of
+-- them, it gets 1/(k+1) of the tab and the rest shrink in proportion.
 -- session.move_block only places a block beside another block, never beside
 -- a split. So the pane stays put and the rest of the layout is rebuilt next
 -- to it, one block at a time, keeping each split's direction and ratio.
@@ -170,6 +172,13 @@ local function without(node, id)
   local before, after = without(s.before, id), without(s.after, id)
   if not before or not after then return before or after end
   return { split = { direction = s.direction, ratio = s.ratio, before = before, after = after } }
+end
+
+-- How many panes or groups node lines up along direction.
+local function count_along(node, direction)
+  local s = node.split
+  if not s or s.direction ~= direction then return 1 end
+  return count_along(s.before, direction) + count_along(s.after, direction)
 end
 
 -- Arrange node's blocks in the space that its first block already holds.
@@ -201,9 +210,12 @@ rex.action{
     if root.direction == dir and root[side].block_id == ctx.block_id then return end
 
     local rest = without(layer.layout, ctx.block_id)
+    local k = count_along(rest, dir)
     call("session.move_block", {
       session_id = ctx.session_id, block_id = first_block(rest), anchor_block_id = ctx.block_id,
       direction = dir, side = side == "after" and "before" or "after",
+      -- ratio is the before part's share: the rest's when the pane goes after.
+      ratio = side == "after" and k / (k + 1) or 1 / (k + 1),
     })
     rebuild(ctx.session_id, rest)
   end,
