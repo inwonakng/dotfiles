@@ -975,22 +975,30 @@ local function summonWindow(target, resolve, uninterrupted)
     if not uninterrupted() or focusedId() ~= origin then return end
     local previous = nativeFocused(here.windows)
     local screen = hs.screen.mainScreen()
-    local native = resolve(target, run, sleep, uninterrupted)
+    local native, configure = resolve(target, run, sleep, uninterrupted)
     local id = assert(native:id(), "Rex window closed")
+    local pid = native:application():pid()
     if not uninterrupted() then return end
     if native:isMinimized() then native:unminimize(); sleep(0.2) end
 
-    local function locate()
-        for _, workspace in ipairs(query("workspaces")) do
-            for _, window in ipairs(workspace.windows) do
-                if window.window_server_id == id and window.id.pid == native:application():pid() then
-                    return window, workspace
+    -- AX registration and floating-state changes can precede Rift's snapshot.
+    local function locate(waitForFloat)
+        local deadline = now() + 1
+        repeat
+            for _, workspace in ipairs(query("workspaces")) do
+                for _, window in ipairs(workspace.windows) do
+                    if window.window_server_id == id and window.id.pid == pid
+                        and (not waitForFloat or window.is_floating) then
+                        return window, workspace
+                    end
                 end
             end
-        end
+            sleep(0.02)
+        until not uninterrupted() or now() >= deadline
+        if waitForFloat then error("Rift did not float Rex window " .. id, 0) end
+        error("Rift cannot find Rex window " .. id, 0)
     end
     local window, source = locate()
-    assert(window, "Rift cannot find the Rex window")
     if not uninterrupted() then return end
     local function move(to)
         cli({ "execute", "workspace", "move-window", tostring(to.index), tostring(window.id.idx) })
@@ -1009,17 +1017,29 @@ local function summonWindow(target, resolve, uninterrupted)
         window, source = locate()
         assert(window and source.id == here.id, "Cannot bring the Rex window here")
     end
-    if not focus(window, nil, here.id, uninterrupted) then return end
-    if not window.is_floating then
-        -- toggle-float is focus-only. Verify both Rift and macOS agree first.
-        window = locate()
-        assert(window and window.is_focused and focusedId() == id, "Rift did not focus the Rex window")
-        if not window.is_floating and uninterrupted() then cli({ "execute", "window", "toggle-float" }) end
+    -- toggle-float is focus-only. Focus can drift while Rift lays out a new
+    -- window, so reacquire that ID and wait for macOS and Rift to agree.
+    local function ensureFocus()
+        local deadline = now() + 1
+        while uninterrupted() and source.id == here.id and source.is_active do
+            if focusedId() == id and window.is_focused then return true end
+            if now() >= deadline then error("Rift did not focus Rex window " .. id, 0) end
+            if focusedId() ~= id then native:focus() end
+            sleep(0.02)
+            window, source = locate()
+        end
+        return false
     end
-    if focusedId() ~= id or not uninterrupted() then return end
+    if not ensureFocus() then return end
+    if not window.is_floating then
+        cli({ "execute", "window", "toggle-float" })
+        window, source = locate(true)
+    end
+    if not uninterrupted() then return end
     local frame = screen:frame()
     native:setFrame({ x = frame.x + 0.1 * frame.w, y = frame.y + 0.075 * frame.h,
         w = 0.8 * frame.w, h = 0.85 * frame.h }, 0)
+    if configure then configure(ensureFocus) end
 end
 
 function M.summon(target, resolve)

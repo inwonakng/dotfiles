@@ -73,69 +73,76 @@ local function resolve(target, run, sleep, uninterrupted)
     for _, w in ipairs(app:allWindows()) do known[w:id()] = true end
     assert(uninterrupted(), "Rex summon interrupted")
     run(rex, { "-C", client, "do", "client.window.new" })
-    local starter
+    -- The AX window appears before its shell and title are ready. Identify
+    -- it by the new native ID, not by whichever window has keyboard focus.
     window = waitFor(sleep, function()
-        local w = hs.window.focusedWindow()
-        if not w or known[w:id()] or w:application() ~= app or not w:isStandard() then return end
-        local fresh
-        for _, s in ipairs(sessions()) do
-            if not known[s.session_id] then
-                assert(not fresh, "Multiple Rex sessions opened at once")
-                fresh = s
+        local candidate
+        for _, w in ipairs(app:allWindows()) do
+            if w:id() and not known[w:id()] and w:isStandard() then
+                assert(not candidate, "Multiple Rex windows opened at once")
+                candidate = w
             end
         end
-        if fresh and matches(w:title(), fresh.label) then
-            starter = fresh.session_id
-            return w
-        end
-    end, "Cannot identify the new Rex window")
-    local function api(method)
-        return json({ "api", "call", "-s", starter, method })
-    end
-    local initial = api("session.view")
-    local block = assert(initial.windows[1].focused_block_id, "Missing starter shell")
-    local function checkFocus()
-        local current = hs.window.focusedWindow()
-        assert(uninterrupted() and current and current:id() == window:id() and matches(current:title(), initial.label),
-            "New Rex window lost focus")
-    end
-    checkFocus()
-    if not session and target == "scratch" then
-        run(rex, { "session", "rename", starter, target })
-        session = { label = target, session_id = starter }
-    else
-        if not session then
-            if target == "agents" then
-                -- Let Pi Console create and register its own Overview, but keep
-                -- navigation here so the invoking Rex window stays untouched.
-                local bin = os.getenv("HOME") .. "/.local/bin/pi-console"
-                if hs.fs.attributes(bin .. "-dev") then bin = bin .. "-dev" end
-                run("/usr/bin/env", { "PI_CONSOLE_REX_CLIENT_STEP=1", bin, "rex", "overview", block })
-            else
-                run(rex, { "new", target, "--cwd", os.getenv("HOME"), "--", assert(programs[target]) })
+        return candidate
+    end, "Rex did not open a new window")
+
+    -- Rift calls this only after floating and sizing the window.
+    return window, function(ensureFocus)
+        local starter = waitFor(sleep, function()
+            local fresh
+            for _, s in ipairs(sessions()) do
+                if not known[s.session_id] then
+                    assert(not fresh, "Multiple Rex sessions opened at once")
+                    fresh = s
+                end
             end
-            session = select(2, findWindow(app, target, sessions()))
-            assert(session, "Rex session did not start: " .. target)
+            if fresh and matches(window:title(), fresh.label) then return fresh.session_id end
+        end, "Cannot identify the starter session in the new Rex window")
+        local function api(method)
+            return json({ "api", "call", "-s", starter, method })
         end
-        checkFocus()
-        run(rex, { "-C", client, "do", "-s", starter, "-b", block, "session.select", "session_id=" .. session.session_id })
-    end
-    waitFor(sleep, function() return matches(window:title(), session.label) end, "Rex did not open " .. session.label)
-    remembered[target] = window:id()
-    -- Never clean up an existing session, or a starter that received input,
-    -- gained panes, changed layout, or started a foreground job.
-    if starter ~= session.session_id and uninterrupted() then
-        local blocks = api("session.list_blocks").blocks
-        local process = json({ "block", "call", "-s", starter, "-b", block, "process" })
-        local shell = process.foreground and process.foreground.name
-        if #initial.windows == 1 and #blocks == 1 and blocks[1].block_id == block
-            and (shell == "bash" or shell == "zsh")
-            and blocks[1].owner == client and blocks[1].label == "shell"
-            and api("session.view").revision == initial.revision and uninterrupted() then
-            run(rex, { "api", "call", "-s", starter, "session.destroy", '{"undoable":true}' })
+        local initial = api("session.view")
+        local block = assert(initial.windows[1].focused_block_id, "Missing starter shell")
+        if not uninterrupted() then return end
+        if not session and target == "scratch" then
+            run(rex, { "session", "rename", starter, target })
+            session = { label = target, session_id = starter }
+        else
+            if not session then
+                if target == "agents" then
+                    -- Let Pi Console create and register its own Overview, but keep
+                    -- navigation here so the invoking Rex window stays untouched.
+                    local bin = os.getenv("HOME") .. "/.local/bin/pi-console"
+                    if hs.fs.attributes(bin .. "-dev") then bin = bin .. "-dev" end
+                    run("/usr/bin/env", { "PI_CONSOLE_REX_CLIENT_STEP=1", bin, "rex", "overview", block })
+                else
+                    run(rex, { "new", target, "--cwd", os.getenv("HOME"), "--", assert(programs[target]) })
+                end
+                session = select(2, findWindow(app, target, sessions()))
+                assert(session, "Rex session did not start: " .. target)
+            end
+            -- session.select is scoped to the starter, but the Mac client can
+            -- also consult the key window. Reacquire this exact one if necessary.
+            if not ensureFocus() then return end
+            assert(matches(window:title(), initial.label), "Rex starter session changed")
+            run(rex, { "-C", client, "do", "-s", starter, "-b", block, "session.select", "session_id=" .. session.session_id })
+        end
+        waitFor(sleep, function() return matches(window:title(), session.label) end, "Rex did not open " .. session.label)
+        remembered[target] = window:id()
+        -- Never clean up an existing session, or a starter that received input,
+        -- gained panes, changed layout, or started a foreground job.
+        if starter ~= session.session_id and uninterrupted() then
+            local blocks = api("session.list_blocks").blocks
+            local process = json({ "block", "call", "-s", starter, "-b", block, "process" })
+            local shell = process.foreground and process.foreground.name
+            if #initial.windows == 1 and #blocks == 1 and blocks[1].block_id == block
+                and (shell == "bash" or shell == "zsh")
+                and blocks[1].owner == client and blocks[1].label == "shell"
+                and api("session.view").revision == initial.revision and uninterrupted() then
+                run(rex, { "api", "call", "-s", starter, "session.destroy", '{"undoable":true}' })
+            end
         end
     end
-    return window
 end
 
 function M.start(rift)
