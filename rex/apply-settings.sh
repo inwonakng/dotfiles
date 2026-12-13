@@ -50,20 +50,14 @@ echo "cursor"
 set_ client.setting.terminal.cursor.style value=block
 
 echo "interface"
-# Rex has no tab-height setting; keep the tab bar visible but as slim as possible.
+# Vertical tabs in a left sidebar (Cmd+/ toggles it); horizontal tabs have a fixed, wide width.
+set_ client.setting.interface.toolbar.layout value=left
 set_ client.setting.interface.toolbar.auto_hide_toolbar value=always_show
 set_ client.setting.interface.panes.density value=compact
 set_ client.setting.interface.panes.headers value=hidden
 set_ client.setting.interface.tabs.count value=0
 # Keep requested split sizes (e.g. pi-console's 34-column sidebar) instead of evening panes out.
 set_ client.setting.interface.splits_focus.autobalance value=false
-
-echo "quick terminal"
-# Hammerspoon's Ctrl-O editor runs in the quick terminal; hide its traffic lights
-# and pane header. There is no CLI action for this one, so it is written to
-# Rex's preferences and takes effect the next time Rex launches.
-echo "  Workspace.quickTerminalToolbarBehavior hidden (applies after relaunching Rex)"
-defaults write com.superlogical.rex Workspace.quickTerminalToolbarBehavior -string hidden
 
 echo "notifications"
 # No system notifications or sounds for any program status; tab and Dock badge activity is unchanged.
