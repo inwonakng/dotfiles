@@ -947,6 +947,82 @@ function M.toggleAllFloating()
     end)
 end
 
+-- Move the specific native window, never whichever one happens to have focus
+-- when the CLI runs. Parking preserves the session and its running programs.
+local returnTo = {}
+local function summonWindow(target, resolve, uninterrupted)
+    local origin = focusedId()
+    local here, stash
+    for _, workspace in ipairs(query("workspaces")) do
+        if workspace.is_active then here = workspace end
+        if workspace.name == "stash" then stash = workspace end
+    end
+    assert(here and stash, "Reload Rift to enable the stash workspace")
+    assert(here.id ~= stash.id, "Leave the stash workspace before summoning")
+    if not uninterrupted() or focusedId() ~= origin then return end
+    local previous = nativeFocused(here.windows)
+    local screen = hs.screen.mainScreen()
+    local native = resolve(target, run, sleep, uninterrupted)
+    local id = assert(native:id(), "Rex window closed")
+    if not uninterrupted() then return end
+    if native:isMinimized() then native:unminimize(); sleep(0.2) end
+
+    local function locate()
+        for _, workspace in ipairs(query("workspaces")) do
+            for _, window in ipairs(workspace.windows) do
+                if window.window_server_id == id and window.id.pid == native:application():pid() then
+                    return window, workspace
+                end
+            end
+        end
+    end
+    local window, source = locate()
+    assert(window, "Rift cannot find the Rex window")
+    if not uninterrupted() then return end
+    local function move(to)
+        cli({ "execute", "workspace", "move-window", tostring(to.index), tostring(window.id.idx) })
+    end
+    if origin == id and source.id == here.id and window.is_floating then
+        if focusedId() ~= id then return end
+        move(stash)
+        local back = returnTo[target]
+        returnTo[target] = nil
+        if back and uninterrupted() then focus(back, nil, here.id, uninterrupted) end
+        return
+    end
+    if origin ~= id then returnTo[target] = previous end
+    if source.id ~= here.id then
+        move(here)
+        window, source = locate()
+        assert(window and source.id == here.id, "Cannot bring the Rex window here")
+    end
+    if not focus(window, nil, here.id, uninterrupted) then return end
+    if not window.is_floating then
+        -- toggle-float is focus-only. Verify both Rift and macOS agree first.
+        window = locate()
+        assert(window and window.is_focused and focusedId() == id, "Rift did not focus the Rex window")
+        if not window.is_floating and uninterrupted() then cli({ "execute", "window", "toggle-float" }) end
+    end
+    if focusedId() ~= id or not uninterrupted() then return end
+    local frame = screen:frame()
+    native:setFrame({ x = frame.x + 0.1 * frame.w, y = frame.y + 0.075 * frame.h,
+        w = 0.8 * frame.w, h = 0.85 * frame.h }, 0)
+end
+
+function M.summon(target, resolve)
+    focusIntent = focusIntent + 1
+    enqueue(function()
+        local guard, uninterrupted = watchInput()
+        if not guard then return end
+        local ok, err = pcall(summonWindow, target, resolve, uninterrupted)
+        stopWatchingInput(guard)
+        if not ok then
+            log.e(tostring(err))
+            hs.alert.show("Cannot summon " .. target .. ": " .. tostring(err):sub(1, 100))
+        end
+    end)
+end
+
 function M.toggleFinder()
     focusIntent = focusIntent + 1
     enqueue(function()

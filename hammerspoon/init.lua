@@ -6,6 +6,9 @@ rexPicker.start()
 rift = require("rift")
 rift.start()
 
+local rexSummon = require("rex.summon")
+rexSummon.start(rift)
+
 local editPopup = require("edit-popup")
 editPopup.start()
 
@@ -15,6 +18,7 @@ scroll.start()
 hints.start()
 
 hs.shutdownCallback = function()
+    rexSummon.stop()
     rexPicker.stop()
     hints.stop()
     scroll.stop()

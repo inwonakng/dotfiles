@@ -49,7 +49,7 @@ leader("shift+[", "swap_pane", { direction = "previous" })
 leader("shift+]", "swap_pane", { direction = "next" })
 leader("z", "pane.zoom")
 leader("x", "pane.close")
-leader("d", "popup_hide") -- hide the focused popup; leader q/e brings it back
+leader("d", "pane.minimize_floating")
 leader("shift+e", "pane.balance")
 
 -- Tabs (tmux windows)
@@ -82,10 +82,19 @@ leader("v", "pane.copy_mode.enter")
 leader("shift+p", "pane.paste")
 leader("shift+v", "edit_scrollback")
 
--- Popups and chat
-leader("q", "popup_scratch")
-leader("e", "popup_mc")
-leader("c", "chat_session") -- jump to the chat session, or back
+-- The Mac owns the floating windows, even when the current pane is remote.
+for key, target in pairs{ a = "agents", q = "scratch", e = "mc", c = "chat" } do
+  local name = "summon_" .. target
+  local url = "hammerspoon://rex-summon?target=" .. target
+  rex.action{
+    name = name, title = "Summon Rex Window: " .. target, category = "Dotfiles",
+    run = function()
+      local result = rex.exec({ "/usr/bin/open", "-g", url })
+      if not result or not result.ok then error("Could not reach Hammerspoon", 0) end
+    end,
+  }
+  leader(key, name)
+end
 
 -- Resize mode (leader r): hjkl/arrows resize until Escape, q or C-c.
 rex.mode("resize", { exclusive = true })
