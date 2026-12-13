@@ -147,6 +147,69 @@ rex.action{
 }
 
 ---------------------------------------------------------------------------
+-- Move the pane to an edge of its tab, spanning it (vim's <C-w>H/J/K/L).
+-- session.move_block only places a block beside another block, never beside
+-- a split. So the pane stays put and the rest of the layout is rebuilt next
+-- to it, one block at a time, keeping each split's direction and ratio.
+---------------------------------------------------------------------------
+
+local EDGES = {
+  left = { "horizontal", "before" }, right = { "horizontal", "after" },
+  up = { "vertical", "before" }, down = { "vertical", "after" },
+}
+
+local function first_block(node)
+  while node.split do node = node.split.before end
+  return node.block_id
+end
+
+-- The layout with one block removed, collapsing the split that held it.
+local function without(node, id)
+  if node.block_id then return node.block_id ~= id and node or nil end
+  local s = node.split
+  local before, after = without(s.before, id), without(s.after, id)
+  if not before or not after then return before or after end
+  return { split = { direction = s.direction, ratio = s.ratio, before = before, after = after } }
+end
+
+-- Arrange node's blocks in the space that its first block already holds.
+local function rebuild(sid, node)
+  if not node.split then return end
+  local s = node.split
+  call("session.move_block", {
+    session_id = sid, block_id = first_block(s.after), anchor_block_id = first_block(s.before),
+    direction = s.direction, side = "after", ratio = s.ratio,
+  })
+  rebuild(sid, s.before)
+  rebuild(sid, s.after)
+end
+
+rex.action{
+  name = "move_pane_to_edge",
+  title = "Move Pane to Edge",
+  category = "Dotfiles",
+  args = { direction = "string" }, -- "left", "right", "up" or "down"
+  run = function(ctx, args)
+    local edge = EDGES[args.direction]
+    if not edge then error("direction must be left, right, up or down", 0) end
+    if not ctx.block_id then error("no focused pane", 0) end
+    local _, layer = locate(view(ctx.session_id), by_id(ctx.block_id))
+    if not layer or layer.kind ~= "tiled" or not layer.layout then return end
+    local root = layer.layout.split
+    if not root then return end -- the only pane
+    local dir, side = edge[1], edge[2]
+    if root.direction == dir and root[side].block_id == ctx.block_id then return end
+
+    local rest = without(layer.layout, ctx.block_id)
+    call("session.move_block", {
+      session_id = ctx.session_id, block_id = first_block(rest), anchor_block_id = ctx.block_id,
+      direction = dir, side = side == "after" and "before" or "after",
+    })
+    rebuild(ctx.session_id, rest)
+  end,
+}
+
+---------------------------------------------------------------------------
 -- Transfer (replaces transfer.sh), with pickers in the command palette.
 ---------------------------------------------------------------------------
 
