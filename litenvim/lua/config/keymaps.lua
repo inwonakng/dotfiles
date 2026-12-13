@@ -155,7 +155,6 @@ map("n", "<leader>cp", function()
 	end
 end, { desc = "Toggle Harper spell check", noremap = true, silent = true })
 
--- Window modes (resize / move)
+-- Window resize mode
 local win_modes = require("utils.window-modes")
 map("n", "<leader>wr", win_modes.enter_resize, { desc = "Window: resize mode" })
-map("n", "<leader>wm", win_modes.enter_move, { desc = "Window: move mode" })

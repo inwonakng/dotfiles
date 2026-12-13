@@ -45,6 +45,10 @@ leader("-", "pane.split", { direction = "down" })
 for key, dir in pairs{ h = "left", j = "down", k = "up", l = "right" } do
   leader(key, "pane.focus", { direction = dir })
 end
+-- shift+hjkl moves the pane, like <C-w>H/J/K/L in nvim.
+for key, dir in pairs{ h = "left", j = "down", k = "up", l = "right" } do
+  leader("shift+" .. key, "pane.move", { direction = dir })
+end
 leader("shift+[", "swap_pane", { direction = "previous" })
 leader("shift+]", "swap_pane", { direction = "next" })
 leader("z", "pane.zoom")

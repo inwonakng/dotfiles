@@ -69,25 +69,6 @@ function M.enter_resize()
 	})
 end
 
-function M.enter_move()
-	enter_mode("move", {
-		-- wincmd H/J/K/L moves the window but keeps focus in it,
-		-- so WinLeave does not fire and buffer-local keymaps stay valid.
-		h = function()
-			vim.cmd("wincmd H")
-		end,
-		j = function()
-			vim.cmd("wincmd J")
-		end,
-		k = function()
-			vim.cmd("wincmd K")
-		end,
-		l = function()
-			vim.cmd("wincmd L")
-		end,
-	})
-end
-
 function M.get_mode()
 	return current_mode
 end
