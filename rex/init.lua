@@ -63,12 +63,10 @@ leader(".", "client.tab.move.forward")
 leader(",", "client.tab.move.backward")
 leader("shift+r", "client.tab.rename")
 leader("w", "pick_target")
--- cmd+[ / cmd+]: focus history across tabs and sessions (Rex defaults these
--- to pane.focus_previous/next, which moved to leader b/f).
+-- cmd+[ / cmd+]: focus history across tabs and sessions (replaces Rex's
+-- default pane.focus_previous/next, which cycle panes in layout order).
 rex.bind("cmd+[", "client.navigate.back")
 rex.bind("cmd+]", "client.navigate.forward")
-leader("b", "pane.focus_previous") -- previous/next pane in this tab, layout order
-leader("f", "pane.focus_next")
 
 -- Sessions
 leader("shift+n", "session.new")
