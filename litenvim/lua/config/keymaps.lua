@@ -123,10 +123,9 @@ local floating_term = require("utils.floating-terminal")
 -- Toggle lazygit
 map("n", "<leader>gg", floating_term.toggle_lazygit, { desc = "Lazygit", noremap = true, silent = true })
 
--- Alternative keybinding (Ctrl+/) - some terminals send this as Ctrl+_
-map("t", "<C-_>", function()
-	floating_term.hide_all()
-end, { desc = "Hide Terminal", noremap = true, silent = true })
+-- Hide with Ctrl+/: terminals using the kitty keyboard protocol (Rex, Ghostty) send <C-/>,
+-- legacy ones (tmux) send it as <C-_>
+map("t", { "<C-/>", "<C-_>" }, floating_term.hide_all, { desc = "Hide Terminal", noremap = true, silent = true })
 
 -- Add keymap for some quick insertions
 map("n", "<leader>id", function()
