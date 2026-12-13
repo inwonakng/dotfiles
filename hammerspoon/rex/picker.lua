@@ -89,16 +89,20 @@ local function draw()
         line(x, y, s.w - x - 108, row.label, row.target and text or stale and muted or blue, row.marks)
     end
     if #s.rows == 0 then line(18, resultsY, s.w - 36, "No matches", muted) end
-    local status = "↑↓ move  Tab fold  ⇧Tab all  Ctrl-U/D ½pg  Ctrl-X close tab  Enter go  Esc quit"
+    local status = "↑↓: move   Tab: fold   ⇧Tab: all   Ctrl-U/D: ½ page"
+    local actions = "Enter: select   Ctrl-X: close tab   Esc: quit"
     if s.confirm then
         local tab, labels = s.rows[s.cursor], {}
         for _, pane in ipairs(tab.panes) do table.insert(labels, pane.label) end
-        status = ('Enter/y close  Esc/n cancel    "%s" (%s)'):format(tab.label, table.concat(labels, ", "))
+        status = ('Close tab "%s"?  %s'):format(tab.label, table.concat(labels, ", "))
+        actions = "Enter/y: close   Esc/n: cancel"
     elseif s.showNumbers then
-        status = "Type a number to highlight  Release Cmd, then press Enter to select"
+        status = "Cmd + number: highlight"
         if s.digits and not s.cursor then status = "No entry " .. s.digits end
+        actions = "Release Cmd, then Enter: select"
     end
-    line(18, s.h - 30, s.w - 36, status, s.confirm and gold or muted)
+    line(18, s.h - 52, s.w - 36, status, s.confirm and gold or muted)
+    line(18, s.h - 30, s.w - 36, actions, s.confirm and text or muted)
     s.canvas:replaceElements(elements):show()
 end
 
@@ -277,7 +281,7 @@ local function open(_, params)
     local window = app:focusedWindow()
     if not window then return end
     local frame = window:frame()
-    local fixedHeight = resultsY + 42 -- space for the footer
+    local fixedHeight = resultsY + 64 -- two footer lines
     local limit = math.max(3, math.min(18, (frame.h - fixedHeight - 32) // rowHeight))
     local w, h = math.min(700, frame.w - 30), fixedHeight + limit * rowHeight
     local canvas = hs.canvas.new({ x = frame.x + (frame.w - w) / 2, y = frame.y + (frame.h - h) / 2, w = w, h = h })

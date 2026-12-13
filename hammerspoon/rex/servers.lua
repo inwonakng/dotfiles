@@ -32,10 +32,31 @@ local function stream(host, mode, receive, finished)
     return hs.task.new(rex, finished, read, args):start()
 end
 
+-- hs.alert sizes itself to the longest line, including Rex's full error text.
+local function showError(message)
+    log.e(message)
+    message = message:gsub("^session%.close_window:%s*", "Could not close tab:\n")
+    local lines = {}
+    for line in message:gmatch("[^\n]+") do
+        local part = line
+        while #lines < 4 and utf8.len(part) > 48 do
+            local prefix = part:sub(1, utf8.offset(part, 49) - 1)
+            local split = prefix:match("^.*%s()") or #prefix + 1
+            table.insert(lines, part:sub(1, split - 1))
+            part = part:sub(split)
+        end
+        table.insert(lines, part)
+        if #lines > 4 then break end
+    end
+    local summary = table.concat(lines, "\n", 1, math.min(4, #lines))
+    if #lines > 4 then summary = summary .. "\nSee Hammerspoon Console for details" end
+    hs.alert.show(summary, { textSize = 16 }, 5)
+end
+
 local function writer(host)
     return stream(host, "select", function(reply)
         host.waiting = false
-        if reply.error then hs.alert.show(reply.error) end
+        if reply.error then showError(reply.error) end
     end, function()
         host.writer = nil
         if host.waiting then
