@@ -89,12 +89,16 @@ local function draw()
         line(x, y, s.w - x - 108, row.label, row.target and text or stale and muted or blue, row.marks)
     end
     if #s.rows == 0 then line(18, resultsY, s.w - 36, "No matches", muted) end
-    local status = "↑↓ move  Tab fold  Shift-Tab all  Ctrl-U/D ½ page  Enter select  Esc cancel"
-    if s.showNumbers then
+    local status = "↑↓ move  Tab fold  ⇧Tab all  Ctrl-U/D ½pg  Ctrl-X close tab  Enter go  Esc quit"
+    if s.confirm then
+        local tab, labels = s.rows[s.cursor], {}
+        for _, pane in ipairs(tab.panes) do table.insert(labels, pane.label) end
+        status = ('Enter/y close  Esc/n cancel    "%s" (%s)'):format(tab.label, table.concat(labels, ", "))
+    elseif s.showNumbers then
         status = "Type a number to highlight  Release Cmd, then press Enter to select"
         if s.digits and not s.cursor then status = "No entry " .. s.digits end
     end
-    line(18, s.h - 30, s.w - 36, status, muted)
+    line(18, s.h - 30, s.w - 36, status, s.confirm and gold or muted)
     s.canvas:replaceElements(elements):show()
 end
 
@@ -103,6 +107,14 @@ local function update()
     if not state or state.digits then return end
     local s = state
     s.rows, s.cursor = tree(servers.hosts, s.query, s.expanded, s.current, s.preferred)
+    -- A refresh must never transfer a confirmation to a different tab.
+    if s.confirm then
+        local row = s.rows[s.cursor]
+        if not row or row.host ~= s.confirm.host or row.id ~= s.confirm.id
+            or row.parent.id ~= s.confirm.parent.id or not row.host.live then
+            s.confirm = nil
+        end
+    end
     s.numbered = {}
     for i, row in ipairs(s.rows) do
         if row.target then
@@ -145,6 +157,17 @@ local function clearNumber(row)
     update()
 end
 
+local function adjacentTab(s)
+    local previous
+    for i, row in ipairs(s.rows) do
+        if row.kind == "tab" then
+            if i > s.cursor then return row.id end
+            if i < s.cursor then previous = row.id end
+        end
+    end
+    return previous
+end
+
 local function keypress(event)
     local s = state
     local row = s.rows[s.cursor]
@@ -161,8 +184,30 @@ local function keypress(event)
     end
     local key = hs.keycodes.map[event:getKeyCode()]
     local cmdOnly = flags.cmd and not (flags.ctrl or flags.alt or flags.shift)
-    if key == "escape" or (flags.ctrl and key == "c") then
+    local enter = key == "return" or key == "padenter"
+    if (enter or s.confirm) and event:getProperty(hs.eventtap.event.properties.keyboardEventAutorepeat) ~= 0 then
+        return true
+    end
+    if s.confirm then
+        if key == "escape" or key == "n" or (flags.ctrl and key == "c") then
+            s.confirm = nil
+            draw()
+        elseif (enter or key == "y") and not (flags.cmd or flags.ctrl or flags.alt) then
+            if servers.closeTab(s.confirm) then s.preferred = adjacentTab(s) end
+            s.confirm = nil
+            update()
+        end
+    elseif key == "escape" or (flags.ctrl and key == "c") then
         close()
+    elseif flags.ctrl and key == "x" and not (flags.cmd or flags.alt or flags.shift) then
+        if row and row.kind == "tab" then
+            if not row.host.live then
+                hs.alert.show("Cannot close a tab while " .. row.host.label .. " is reconnecting")
+            else
+                s.confirm, s.preferred = row, row.id
+                draw()
+            end
+        end
     elseif cmdOnly and key == "delete" then
         if s.digits then clearNumber(row) end
     elseif cmdOnly and key and key:match("^%d$") then
@@ -174,7 +219,7 @@ local function keypress(event)
     elseif flags.cmd then
         close()
         return false
-    elseif key == "return" or key == "padenter" then
+    elseif enter then
         close()
         if row then servers.select(row) end
     elseif key == "up" or key == "down" or (flags.ctrl and (key == "p" or key == "n")) then

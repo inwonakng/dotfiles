@@ -12,7 +12,13 @@ local function emit(message)
   io.flush()
 end
 
-local function select_target(target)
+local function handle_target(target)
+  if target.close_tab then
+    -- Without a window ID Rex would close the active tab instead.
+    assert(target.session_id and target.window_id, "Missing tab target")
+    call("session.close_window", { session_id = target.session_id, window_id = target.window_id })
+    return
+  end
   if target.block_id then
     call("session.attach", { session_id = target.session_id })
     call("session.focus_block", { session_id = target.session_id, block_id = target.block_id })
@@ -26,7 +32,7 @@ end
 
 if rex.args.select then
   for line in io.lines() do
-    local ok, err = pcall(select_target, rex.json.decode(line))
+    local ok, err = pcall(handle_target, rex.json.decode(line))
     emit(ok and { ok = true } or { error = tostring(err) })
   end
   return

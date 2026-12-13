@@ -55,6 +55,7 @@ return function(hosts, query, expanded, current, preferred)
         if depth == 2 then row.target = { session_id = node.id }
         elseif depth == 3 then
             row.target = { session_id = parent.id, window_id = node.id }
+            row.panes = node.children
             if not preferred and query == "" and contains(node, current) then wanted = node.id end
         elseif depth == 4 then
             row.target = { session_id = parent.parent.id, window_id = parent.id, block_id = node.id }

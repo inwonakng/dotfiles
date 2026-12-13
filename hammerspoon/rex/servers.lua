@@ -93,11 +93,23 @@ function Servers.start(changed)
     for _, host in ipairs(Servers.hosts) do connect(host) end
 end
 
-function Servers.select(row)
-    local host = row.host
-    if not host.writer then return hs.alert.show("Cannot reach Rex on " .. host.label) end
+local function send(host, target)
+    if not host.writer then
+        hs.alert.show("Cannot reach Rex on " .. host.label)
+        return false
+    end
     host.waiting = true
-    host.writer:setInput(hs.json.encode(row.target) .. "\n")
+    host.writer:setInput(hs.json.encode(target) .. "\n")
+    return true
+end
+
+function Servers.select(row)
+    send(row.host, row.target)
+end
+
+function Servers.closeTab(row)
+    if row.kind ~= "tab" or not row.host.live then return false end
+    return send(row.host, { close_tab = true, session_id = row.target.session_id, window_id = row.target.window_id })
 end
 
 function Servers.stop()
