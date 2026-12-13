@@ -339,33 +339,6 @@ local function nativeWindow(window)
     return native, app
 end
 
-local function stackFloats(windows, target)
-    local failures = {}
-    local function attempt(fn)
-        local ok, err = pcall(fn)
-        if not ok then table.insert(failures, tostring(err)) end
-    end
-    -- The target must already be focused. AXRaise alone can leave inactive
-    -- windows below the foreground app, or change main within that same app.
-    -- Do not yield or activate intermediate apps during this batch.
-    for _, window in ipairs(windows) do
-        if window.is_floating and not History.sameId(window.id, target.id) then
-            attempt(function()
-                local native = nativeWindow(window)
-                assert(native:raise(), "Cannot raise Rift window " .. tostring(window.window_server_id))
-            end)
-        end
-    end
-    -- Same-app raises may have changed main. Restore the intended target last,
-    -- even if an intermediate window closed or failed to raise.
-    attempt(function()
-        local native = nativeWindow(target)
-        assert(native:becomeMain(), "Cannot restore Rift focus target")
-        assert(native:raise(), "Cannot raise Rift focus target")
-    end)
-    return failures
-end
-
 local function focusedId()
     local window = hs.window.focusedWindow()
     return window and window:id()
@@ -376,26 +349,66 @@ local function frontmostPid()
     return app and app:pid()
 end
 
-local function floatsAboveTiles(windows, target)
-    -- This is the WindowServer ID order used by hs.window.orderedWindows(),
-    -- without enumerating every application's AX windows again.
-    local positions = {}
-    for index, id in ipairs(hs.window._orderedwinids()) do positions[id] = index end
-    local firstFloat, lastFloat, firstTile = math.huge, 0, math.huge
+local function floatOrder(windows, target)
+    local members = {}
     for _, window in ipairs(windows) do
-        local position = positions[window.window_server_id]
-        -- Windows absent from the on-screen order are hidden/minimized; do not
-        -- reveal them or include inactive workspaces in the stacking contract.
-        if position then
-            if window.is_floating then
-                firstFloat = math.min(firstFloat, position)
-                lastFloat = math.max(lastFloat, position)
-            else
-                firstTile = math.min(firstTile, position)
+        if window.window_server_id then members[window.window_server_id] = window end
+    end
+    -- WindowServer lists visible windows front to back. Ignore other workspaces
+    -- and leave hidden/minimized windows out of both repair and verification.
+    local misplaced, front, targetOnTop = {}, nil, nil
+    local seenTile = false
+    for _, id in ipairs(hs.window._orderedwinids()) do
+        local window = members[id]
+        if window then
+            front = front or id
+            if id == target.window_server_id then
+                targetOnTop = front == id
+            elseif not window.is_floating then
+                seenTile = true
+            elseif seenTile then
+                table.insert(misplaced, window)
             end
         end
     end
-    return positions[target.window_server_id] == firstFloat and lastFloat < firstTile
+    return targetOnTop, misplaced
+end
+
+local function stackFloats(windows, target)
+    local failures = {}
+    local function attempt(fn)
+        local ok, err = pcall(fn)
+        if not ok then table.insert(failures, tostring(err)) end
+    end
+    local targetOnTop, misplaced = floatOrder(windows, target)
+    if targetOnTop == nil then return failures end -- Wait for the target to appear.
+    -- Raise back to front to preserve the relative order of the displaced floats.
+    for i = #misplaced, 1, -1 do
+        local window = misplaced[i]
+        attempt(function()
+            local native = nativeWindow(window)
+            assert(native:raise(), "Cannot raise Rift window " .. tostring(window.window_server_id))
+        end)
+    end
+    -- AXRaise can change the main window within an app, or leave an inactive
+    -- app below the target. Repair focus and stacking independently.
+    if #misplaced > 0 then targetOnTop = floatOrder(windows, target) end
+    if targetOnTop ~= nil then
+        local lostFocus = focusedId() ~= target.window_server_id
+        if lostFocus or not targetOnTop then
+            attempt(function()
+                local native = nativeWindow(target)
+                if lostFocus then assert(native:becomeMain(), "Cannot restore Rift focus target") end
+                if not targetOnTop then assert(native:raise(), "Cannot raise Rift focus target") end
+            end)
+        end
+    end
+    return failures
+end
+
+local function floatsAboveTiles(windows, target)
+    local targetOnTop, misplaced = floatOrder(windows, target)
+    return targetOnTop and #misplaced == 0
 end
 
 local function watchInput()
