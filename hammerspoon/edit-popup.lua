@@ -6,12 +6,9 @@ require("hs.task")
 require("hs.timer")
 require("hs.window")
 require("hs.pasteboard")
-require("hs.json")
-require("hs.plist")
 local M = {}
 local log = hs.logger.new("edit-popup", "info")
-local rexID = "com.superlogical.rex"
-local rexPath = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
+local titlePrefix = "Hammerspoon Edit Popup "
 local moduleDirectory = assert(debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$"))
 local active, tap
 local fail, restoreClipboard
@@ -234,152 +231,59 @@ local function returnToInput(session, edited)
     later(0.05, check)
 end
 
-local function cancel(session, returnFocus)
+local function cancel(session)
     active = nil
     removeFiles(session)
-    -- Return only if the editor was still on screen when it closed; do not
-    -- steal focus if the user already hid it and moved elsewhere.
-    if returnFocus and session.element:isValid() then
+    -- Return after cancelling in the popup, but do not steal focus if the user
+    -- already moved elsewhere while the editor was closing.
+    local focused = hs.window.focusedWindow()
+    if session.popup and (not focused or focused:id() == session.popup:id())
+        and session.element:isValid() then
         session.window:focus()
         session.element:setAttributeValue("AXFocused", true)
     end
 end
 
--- The editor runs in Rex's quick terminal: a panel over the current app with
--- no tab bar. Rex > Settings > Quick Terminal Window > Toolbar: Hidden (see
--- rex/apply-settings.sh) also removes its traffic lights and pane header.
-local function rex(args, callback)
-    run(rexPath, args, function(code, stdout, stderr)
-        if code ~= 0 then
-            callback(nil, "rex " .. args[1] .. " failed: " .. (stderr ~= "" and stderr or stdout)); return
+local function findPopup(session)
+    for _, window in ipairs(hs.window.allWindows()) do
+        local app = window:application()
+        if app and app:bundleID() == "com.mitchellh.ghostty" and window:title() == session.title then
+            return window
         end
-        if not stdout:find("%S") then callback({}); return end
-        local ok, value = pcall(hs.json.decode, stdout)
-        if not ok or type(value) ~= "table" then callback(nil, "Invalid Rex response"); return end
-        callback(value)
-    end)
-end
-
-local function api(session, method, args, callback)
-    rex({ "api", "call", "-s", session.rex, method, hs.json.encode(args) }, callback)
-end
-
-local function quickTerminal()
-    local app = hs.application.get(rexID)
-    for _, window in ipairs(app and app:allWindows() or {}) do
-        if window:subrole() == "AXSystemDialog" then return window end
     end
 end
 
--- client.quick_terminal.toggle is the only control, so toggle only when the
--- panel is not already in the wanted state, then wait for it to get there.
-local function showQuickTerminal(session, visible, callback)
-    if (quickTerminal() ~= nil) == visible then callback(); return end
-    rex({ "-C", session.client, "do", "client.quick_terminal.toggle" }, function(_, err)
-        if active ~= session then return end
-        if err then fail(session, err); return end
-        local deadline = hs.timer.secondsSinceEpoch() + 2
-        local function check()
-            if active ~= session then return end
-            if (quickTerminal() ~= nil) == visible then callback()
-            elseif hs.timer.secondsSinceEpoch() >= deadline then
-                fail(session, "Rex's quick terminal did not " .. (visible and "open." or "close."))
-            else later(0.05, function() check() end) end
-        end
-        check()
-    end)
-end
-
--- Zooming the editor hides the quick terminal's own shell behind it. Rex ends
--- the zoom when focus moves to another pane, so focus it first.
-local function focusEditor(session, callback)
-    api(session, "session.focus_block", { block_id = session.block }, function(_, err)
-        if active ~= session then return end
-        if err then fail(session, err); return end
-        api(session, "session.zoom_block", { block_id = session.block, zoom = true }, function(_, zoomErr)
-            if active ~= session then return end
-            if zoomErr then fail(session, zoomErr); return end
-            if callback then callback() end
-        end)
-    end)
-end
-
-local function finish(session)
+local function watch(session)
     if active ~= session then return end
-    local result = readFile(session.directory .. "/result")
-    local visible = quickTerminal() ~= nil
-    local function continue()
-        if result == "apply\n" then
-            local edited = readFile(session.directory .. "/buffer.txt")
-            if not edited then fail(session, "Cannot read the edited text."); return end
-            returnToInput(session, edited)
-        elseif result == "cancel\n" or not result then
-            -- No result means the pane closed and Neovim got SIGHUP; that
-            -- never authorizes applying. Never writes to the source or clipboard.
-            cancel(session, visible)
-        else
-            fail(session, "Neovim did not exit successfully. Nothing pasted.")
-        end
-    end
-    -- Leave the panel open if it was already open before this edit.
-    if visible and not session.panelWasOpen then showQuickTerminal(session, false, continue) else continue() end
-end
-
--- The quick terminal shows one remembered window of its own session; Rex only
--- records which one in its preferences. Read the file directly: it is too big
--- for hs.task output, and cfprefsd may write it a moment after the panel opens.
-local function quickTerminalWindow()
-    local ok, tab = pcall(function()
-        local prefs = hs.plist.read(os.getenv("HOME") .. "/Library/Preferences/" .. rexID .. ".plist")
-        return hs.json.decode(prefs["QuickTerminal.tab.v1"])
-    end)
-    if ok and type(tab) == "table" and type(tab.sessionID) == "table"
-        and type(tab.sessionID.sessionID) == "string" and type(tab.windowID) == "string" then
-        return tab.sessionID.sessionID, tab.windowID
-    end
-end
-
-local function startEditor(session, command, deadline)
-    local rexSession, window = quickTerminalWindow()
-    local function retry(message)
-        if hs.timer.secondsSinceEpoch() >= deadline then fail(session, message); return end
-        later(0.1, function() if active == session then startEditor(session, command, deadline) end end)
-    end
-    if not rexSession then retry("Cannot find the window of Rex's quick terminal."); return end
-    session.rex = rexSession
-    api(session, "session.new_split", { window_id = window, direction = "vertical", side = "after",
-        focus = true, layout = { block = { flavor = "com.superlogical.terminal.shell", label = "edit-popup",
-            options = { command = command, cwd = session.directory } } } }, function(split, err)
-        if active ~= session then return end
-        if err then retry(err); return end -- e.g. a stale window ID
-        session.block = split.block_ids and split.block_ids[1]
-        if not session.block then fail(session, "Rex did not start the editor."); return end
-        -- Returns once edit-popup.sh, which writes the result, exits.
-        run(rexPath, { "wait", "-s", session.rex, session.block }, function() finish(session) end)
-        focusEditor(session)
-    end)
-end
-
-local function openEditor(session, command)
-    local app = hs.application.get(rexID)
-    if not app then fail(session, "Rex is not running."); return end
-    rex({ "client", "ls", "--json" }, function(clients, err)
-        if active ~= session then return end
-        if err then fail(session, err); return end
-        for _, client in ipairs(clients.clients or {}) do
-            if client.info and client.info.kind == "app" and client.connection_state ~= "lost"
-                and client.principal and client.principal.pid == app:pid() then
-                session.client = client.client_id
+    local ok, err = pcall(function()
+        local result = readFile(session.directory .. "/result")
+        if result then
+            if result == "apply\n" then
+                local edited = readFile(session.directory .. "/buffer.txt")
+                if not edited then fail(session, "Cannot read the edited text."); return end
+                returnToInput(session, edited)
+            elseif result == "cancel\n" then
+                cancel(session) -- Never writes to the source or clipboard.
+            else
+                fail(session, "Neovim did not exit successfully. Nothing pasted.")
             end
+            return
         end
-        if not session.client then fail(session, "The Rex app is not connected to its server."); return end
-        session.panelWasOpen = quickTerminal() ~= nil
-        -- Open the panel first: it refocuses its last pane as it appears,
-        -- which would steal focus from (and unzoom) an editor created earlier.
-        showQuickTerminal(session, true, function()
-            startEditor(session, command, hs.timer.secondsSinceEpoch() + 2)
-        end)
+        local popup = not session.popup and findPopup(session) or nil
+        if popup then
+            session.popup = popup
+            session.popupElement = hs.axuielement.windowElement(popup)
+        elseif session.popupElement and not session.popupElement:isValid() then
+            -- Closing the window sends SIGHUP; it never authorizes applying.
+            cancel(session)
+            return
+        elseif not session.popup and hs.timer.secondsSinceEpoch() > session.launchDeadline then
+            fail(session, "Ghostty did not open the editor window.")
+            return
+        end
+        later(0.15, function() watch(session) end)
     end)
+    if not ok then fail(session, tostring(err)) end
 end
 
 local function executable(name)
@@ -391,7 +295,8 @@ end
 
 local function launch(session)
     local nvim = executable("nvim")
-    if not nvim then fail(session, "Neovim was not found."); return end
+    local ghostty = hs.application.pathForBundleID("com.mitchellh.ghostty")
+    if not nvim or not ghostty then fail(session, "Neovim or Ghostty was not found."); return end
     local temporary = (os.getenv("TMPDIR") or "/tmp/"):gsub("/+$", "")
     run("/usr/bin/mktemp", { "-d", temporary .. "/hs-edit-popup.XXXXXX" }, function(code, stdout, stderr)
         if active ~= session then return end
@@ -404,8 +309,20 @@ local function launch(session)
             local file = assert(io.open(session.directory .. "/buffer.txt", "wb"))
             assert(file:write(session.initial))
             assert(file:close())
-            openEditor(session, { "/bin/bash", moduleDirectory .. "/edit-popup.sh", nvim,
-                moduleDirectory .. "/edit-popup-nvim.lua", session.directory })
+            session.title = titlePrefix .. session.directory:match("[^/]+$")
+            local function quote(value) return "'" .. value:gsub("'", "'\\''") .. "'" end
+            local command = table.concat({ "/bin/bash", quote(moduleDirectory .. "/edit-popup.sh"),
+                quote(nvim), quote(moduleDirectory .. "/edit-popup-nvim.lua"), quote(session.directory) }, " ")
+            session.launchDeadline = hs.timer.secondsSinceEpoch() + 15
+            -- Ghostty owns initial sizing (grid cells); Rift only floats the popup.
+            run("/usr/bin/open", { "-na", ghostty, "--args", "--title=" .. session.title,
+                "--window-width=78", "--window-height=10",
+                "--window-save-state=never", "--quit-after-last-window-closed=true", "--initial-window=true",
+                "--wait-after-command=false", "--confirm-close-surface=false", "--working-directory=" .. session.directory,
+                "-e", "/bin/bash", "-c", command }, function(exit, _, errors)
+                if exit ~= 0 then fail(session, "Cannot launch Ghostty: " .. errors) end
+            end)
+            watch(session)
         end)
         if not ok then fail(session, tostring(err)) end
     end)
@@ -422,22 +339,10 @@ function M.start()
         end
         if swallowed then return true end
         local flags = event:getFlags()
-        if not flags.ctrl or flags.cmd or flags.alt or flags.shift or flags.fn then return false end
+        if active or not flags.ctrl or flags.cmd or flags.alt or flags.shift or flags.fn then return false end
         local ok, session = pcall(capture)
         if not ok then log.w(tostring(session)); return false end
         if not session then return false end
-        if active then
-            -- Bring back an editor whose panel was hidden before it finished.
-            local pending = active
-            if not pending.block or quickTerminal() then return false end
-            swallowed = true
-            later(0, function()
-                if active ~= pending then return end
-                pending.panelWasOpen = false
-                showQuickTerminal(pending, true, function() focusEditor(pending) end)
-            end)
-            return true
-        end
         active, swallowed = session, true
         -- Do not launch processes or move focus inside the event-tap callback.
         later(0, function() if active == session then launch(session) end end)
