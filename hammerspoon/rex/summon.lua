@@ -168,7 +168,7 @@ end
 function M.openPopup(rift, popup, run, finished)
     rift.summon(editor, function(target, execute, sleep, uninterrupted, floatingPids)
         return resolve(target, execute, sleep, uninterrupted, floatingPids, popup)
-    end, { w = 800, h = 310 }, function(err, window)
+    end, { w = 710, h = 200 }, function(err, window)
         if err then finished(err); return end
         if not window or not M.showingPopup(popup) then finished("Rex popup interrupted"); return end
         run(rex, { "run", "-s", popup.id, "--json", "--cwd", popup.directory,
