@@ -1042,9 +1042,16 @@ local function summonWindow(target, resolve, uninterrupted, popupSize)
     local frame = screen:frame()
     local w = popupSize and math.min(popupSize.w, frame.w) or 0.8 * frame.w
     local h = popupSize and math.min(popupSize.h, frame.h) or 0.85 * frame.h
+    if popupSize then
+        -- Rex enforces a minimum height. Center the actual frame it accepted.
+        native:setSize({ w = w, h = h }, 0)
+        local actual = native:frame()
+        w, h = actual.w, actual.h
+    end
     native:setFrame({ x = frame.x + (frame.w - w) / 2, y = frame.y + (frame.h - h) / 2,
         w = w, h = h }, 0)
     if configure then configure(ensureFocus) end
+    return native
 end
 
 function M.summon(target, resolve, popupSize, finished)
@@ -1055,14 +1062,39 @@ function M.summon(target, resolve, popupSize, finished)
             if finished then finished("Cannot monitor input") end
             return
         end
-        local ok, err = pcall(summonWindow, target, resolve, uninterrupted, popupSize)
+        local ok, result = pcall(summonWindow, target, resolve, uninterrupted, popupSize)
         stopWatchingInput(guard)
         if finished then
-            finished(err)
+            if ok then finished(nil, result) else finished(result) end
         elseif not ok then
-            log.e(tostring(err))
-            hs.alert.show("Cannot summon " .. target .. ": " .. tostring(err):sub(1, 100))
+            log.e(tostring(result))
+            hs.alert.show("Cannot summon " .. target .. ": " .. tostring(result):sub(1, 100))
         end
+    end)
+end
+
+-- Unlike a summon toggle, completing an edit must never bring a window back
+-- or move whichever other window happens to be focused.
+function M.parkPopup(native, stillEditor, finished)
+    enqueue(function()
+        local _, err = pcall(function()
+            local workspaces = query("workspaces")
+            if not stillEditor() then return end
+            local id, pid = native:id(), native:application():pid()
+            local stash, target
+            for _, workspace in ipairs(workspaces) do
+                if workspace.name == "stash" then stash = workspace.index end
+                for _, window in ipairs(workspace.windows) do
+                    if window.window_server_id == id and window.id.pid == pid and window.is_floating then
+                        if workspace.name == "stash" then return end
+                        target = window.id.idx
+                    end
+                end
+            end
+            assert(stash and target, "Cannot locate floating editor or stash")
+            cli({ "execute", "workspace", "move-window", tostring(stash), tostring(target) })
+        end)
+        finished(err)
     end)
 end
 

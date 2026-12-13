@@ -256,13 +256,14 @@ local function watch(session)
     if not session.popupElement or not session.popupElement:isValid() or not Rex.showingPopup(session.popup) then
         result = "cancel\n"
     end
+    if not result and session.popup.exited then result = "cancel\n" end
     if not result then
         later(0.15, function() watch(session) end)
         return
     end
     local focused = hs.window.focusedWindow()
     local refocus = not focused or focused:id() == session.popup.window:id()
-    Rex.closePopup(session.popup, run, notify, function()
+    Rex.closePopup(rift, session.popup, run, notify, function()
         local ok, err = pcall(finish, session, result, refocus)
         if not ok then fail(session, tostring(err)) end
     end)
@@ -291,13 +292,13 @@ local function launch(session)
             assert(file:write(session.initial))
             assert(file:close())
             session.popup = {
-                label = session.directory:match("[^/]+$"), directory = session.directory,
+                directory = session.directory,
                 command = { "/bin/bash", moduleDirectory .. "/edit-popup.sh", nvim,
                     moduleDirectory .. "/edit-popup-nvim.lua", session.directory },
             }
-            Rex.openPopup(rift, session.popup, function(message)
+            Rex.openPopup(rift, session.popup, run, function(message)
                 if message or active ~= session then
-                    Rex.closePopup(session.popup, run, notify, function() fail(session, tostring(message)) end)
+                    Rex.closePopup(rift, session.popup, run, notify, function() fail(session, tostring(message)) end)
                     return
                 end
                 later(0, function()
