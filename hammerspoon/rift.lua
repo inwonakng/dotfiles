@@ -7,7 +7,7 @@ require("hs.json")
 require("hs.fs")
 require("hs.logger")
 require("hs.window")
-require("hs.window.filter")
+local NativeFocus = require("rift.native-focus")
 require("hs.eventtap")
 require("hs.screen")
 require("hs.screen.watcher")
@@ -15,7 +15,6 @@ require("hs.spaces.watcher")
 require("hs.caffeinate.watcher")
 local History = require("rift.history")
 local Indicator = require("rift.indicator")
-local Border = require("rift.border")
 local Picker = require("rift.picker")
 local M = {}
 local log = hs.logger.new("rift", "info")
@@ -40,9 +39,9 @@ local running = false
 local generation = 0
 local jobs, tasks, timers = {}, {}, {}
 local current, history, stream, servers
-local closeWatcher, lastNativeFocus, closingNativeFocus
+local focusWatch
 local singleDisplay, centerTarget, centerTask, centerTimeout
-local nativeWindows, inputGuards = {}, {}
+local inputGuards = {}
 local focusIntent, closeRevision = 0, 0
 local workspaceSnapshots = {}
 local heartbeat, recoveryTimer, recoveryQueued, wakeWatcher
@@ -225,8 +224,8 @@ local function query(kind, space)
             -- Blacklisted apps may receive native focus without a Rift focus
             -- event. Bind their native observations to confirmed membership too.
             for _, window in ipairs(workspace.windows) do
-                local record = nativeWindows[window.window_server_id]
-                if record and record.pid == window.id.pid then
+                local record = focusWatch and focusWatch.current
+                if record and record.id and record.id == window.window_server_id and record.pid == window.id.pid then
                     record.window, record.workspace = window, workspace.id
                 end
             end
@@ -527,44 +526,26 @@ local function cachedWindow(windows, workspace, key, predicate)
     if window and predicate(window) then return window end
 end
 
-local function observeNativeFocus(native)
-    local app = native:application()
-    local id = native:id()
-    if not app or not id or id <= 0 then return end
-    -- A successor can be reported before the destruction notification.
-    -- Keep its predecessor only if that AX window is already dead. Moving away
-    -- from a live window is ordinary focus intent, not permission to restore it.
-    if lastNativeFocus and lastNativeFocus.native ~= native then
-        local role = lastNativeFocus.native:role()
-        closingNativeFocus = (not role or role == "") and lastNativeFocus or nil
-    end
-    lastNativeFocus = { native = native, id = id, pid = app:pid() }
+local function observeNativeFocus(record)
+    if border then border:scheduleRefresh() end
+    if not record or not record.id then return end
     for workspace, snapshot in pairs(workspaceSnapshots) do
         for _, window in ipairs(snapshot.windows) do
-            if window.window_server_id == id and window.id.pid == lastNativeFocus.pid then
-                lastNativeFocus.window, lastNativeFocus.workspace = window, workspace
+            if window.window_server_id == record.id and window.id.pid == record.pid then
+                record.window, record.workspace = window, workspace
             end
         end
     end
-    nativeWindows[id] = lastNativeFocus
 end
 
-local function restoreAfterClose(native)
-    local source
-    -- Destruction callbacks may carry dead AX objects without usable IDs/PIDs.
-    -- Compare the retained native objects instead of querying their properties.
-    for id, record in pairs(nativeWindows) do
-        if record.native == native then source = record; nativeWindows[id] = nil; break end
-    end
-    if not source or not history then return end
-    local eligible = source == lastNativeFocus or source == closingNativeFocus
-    if source == lastNativeFocus then lastNativeFocus = nil end
-    if source == closingNativeFocus then closingNativeFocus = nil end
+local function restoreAfterClose(source)
+    if border then border:scheduleRefresh() end
+    if not history then return end
     local closed = history:takeClosed(source.id, source.pid)
     if not closed and source.window then
         closed = { window = source.window, workspace = source.workspace }
     end
-    if not eligible or not closed then return end
+    if not closed then return end
     local snapshot = workspaceSnapshots[closed.workspace]
     if not snapshot or not snapshot.active or snapshot.revision ~= workspaceRevision then return end
     closeRevision = closeRevision + 1
@@ -756,11 +737,9 @@ local function disconnect()
     indicatorPending = nil
     if indicator then indicator:clear() end
     if stream then stream:terminate(); stream = nil end
-    if closeWatcher then closeWatcher:delete(); closeWatcher = nil end
     for guard in pairs(inputGuards) do guard:stop() end
     inputGuards = {}
-    lastNativeFocus, closingNativeFocus = nil, nil
-    nativeWindows, workspaceSnapshots = {}, {}
+    workspaceSnapshots = {}
     history, servers = nil, nil
 end
 
@@ -802,10 +781,11 @@ local function connect(pids)
                 if event.type == "workspace_changed" or event.type == "layout_changed" then
                     M.refreshIndicator()
                 end
-                enqueue(function()
-                    if token ~= generation then return end
-                    if event.type == "workspace_changed" or event.type == "focused_window_changed"
-                        or event.type == "windows_changed" or event.type == "layout_changed" then
+                if event.type == "workspace_changed" or event.type == "focused_window_changed"
+                    or event.type == "windows_changed" or event.type == "layout_changed" then
+                    focusWatch:schedule()
+                    enqueue(function()
+                        if token ~= generation then return end
                         local ok, err = pcall(function()
                             local revision = workspaceRevisions[event.space_id]
                             local workspaces = query("workspaces", event.space_id)
@@ -832,8 +812,8 @@ local function connect(pids)
                             end
                         end)
                         if not ok then disconnect(); error(err) end
-                    end
-                end)
+                    end)
+                end
             else
                 log.e("Invalid Rift event: " .. line)
             end
@@ -844,11 +824,7 @@ local function connect(pids)
     M.refreshIndicator()
     local layout = query("layout")
     if layout then history:seed(layout.space_id, query("workspaces", layout.space_id)) end
-    closeWatcher = hs.window.filter.new(true)
-    closeWatcher:subscribe(hs.window.filter.windowFocused, observeNativeFocus)
-    closeWatcher:subscribe(hs.window.filter.windowDestroyed, restoreAfterClose)
-    local native = hs.window.focusedWindow()
-    if native then observeNativeFocus(native) end
+    focusWatch:schedule()
 end
 
 local function checkServer()
@@ -1319,13 +1295,25 @@ function M.start()
     if running then return end
     indicator = Indicator.new()
     picker = Picker.new(requestPicker, selectPicker)
-    border = Border.new()
     running = true
     picker:start()
-    border:start()
+    -- The outline is optional. Its own helper or canvas can fail without
+    -- disabling workspace navigation or the Rex summon queue.
+    local ok, err = pcall(function()
+        border = require("rift.border").new()
+        border:start()
+    end)
+    if not ok then
+        log.e("Border disabled: " .. tostring(err))
+        if border then pcall(border.delete, border); border = nil end
+    end
+    focusWatch = NativeFocus.new(observeNativeFocus, restoreAfterClose, function()
+        if border then border:geometryChanged() end
+    end)
+    focusWatch:schedule()
     local function displayChanged(reason)
         picker:cancel(reason)
-        border:scheduleRefresh()
+        focusWatch:schedule()
         requestRecovery()
     end
     screenLayout, singleDisplay = currentScreenLayout()
@@ -1337,12 +1325,12 @@ function M.start()
         end
         screenLayout, singleDisplay = layout, isSingleDisplay
         centerTarget = nil
-        border:cancelPlacement()
+        if border then border:cancelPlacement() end
         displayChanged("screen-changed")
     end):start()
     spaceWatcher = hs.spaces.watcher.new(function()
         centerTarget = nil
-        border:cancelPlacement()
+        if border then border:cancelPlacement() end
         displayChanged("macos-space-changed")
     end):start()
     wakeWatcher = hs.caffeinate.watcher.new(function(event)
@@ -1357,6 +1345,7 @@ end
 
 function M.stop()
     running = false
+    if focusWatch then focusWatch:stop(); focusWatch = nil end
     if picker then picker:stop(); picker = nil end
     if border then border:delete(); border = nil end
     disconnect()

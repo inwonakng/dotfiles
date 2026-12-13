@@ -5,8 +5,6 @@
 -- the frame so neither the interior nor the outermost edge is overlapped.
 require("hs.canvas")
 require("hs.window")
-require("hs.window.filter")
-require("hs.uielement.watcher")
 require("hs.timer")
 require("hs.eventtap")
 local Border = {}
@@ -47,7 +45,6 @@ function Border:hide()
 end
 
 function Border:clear()
-    if self.watcher then self.watcher:stop(); self.watcher = nil end
     self.windowId = nil
     self:hide()
 end
@@ -102,20 +99,6 @@ function Border:refresh()
     if self.windowId ~= id then
         self:clear()
         self.windowId = id
-        local events = hs.uielement.watcher
-        self.watcher = assert(window:newWatcher(function(_, event)
-            if event == events.elementDestroyed then self:clear() end
-            if (event == events.windowMoved or event == events.windowResized)
-                and hs.eventtap.checkMouseButtons().left then
-                -- A separate canvas cannot track a native drag smoothly.
-                self.dragging = true
-                self:hide()
-                return
-            end
-            self:scheduleRefresh()
-        end))
-        -- Observe geometry directly; window.filter coalesces it for 0.5 s.
-        self.watcher:start({ events.windowMoved, events.windowResized, events.elementDestroyed })
     end
     self.events:watch(id, placement and placement.id)
     local shown
@@ -174,8 +157,18 @@ function Border:refresh()
     end
 end
 
+function Border:geometryChanged()
+    -- A separate canvas cannot track a native drag smoothly.
+    if hs.eventtap.checkMouseButtons().left then
+        self.dragging = true
+        self:hide()
+        return
+    end
+    self:scheduleRefresh()
+end
+
 function Border:start()
-    if self.filter then return end
+    if self.mouseUp then return end
     self.events:start()
     self.mouseUp = hs.eventtap.new({ hs.eventtap.event.types.leftMouseUp }, function()
         if self.dragging then
@@ -184,19 +177,6 @@ function Border:start()
         end
         return false -- Observe release without consuming it.
     end):start()
-    local events = hs.window.filter
-    self.filter = events.new(true)
-    self.filter:subscribe({
-        events.windowFocused, events.windowUnfocused,
-        events.windowOnScreen, events.windowNotOnScreen,
-        events.windowFullscreened, events.windowUnfullscreened,
-        events.windowNotVisible, events.windowDestroyed,
-    }, function(window, _, event)
-        if window:id() == self.windowId and (event == events.windowUnfocused
-            or event == events.windowNotOnScreen or event == events.windowNotVisible
-            or event == events.windowDestroyed) then self:clear() end
-        self:scheduleRefresh()
-    end)
     self:scheduleRefresh()
 end
 
@@ -204,7 +184,6 @@ function Border:delete()
     self:cancelPlacement()
     self.events:stop()
     if self.mouseUp then self.mouseUp:stop(); self.mouseUp = nil end
-    if self.filter then self.filter:delete(); self.filter = nil end
     if self.pending then self.pending:stop(); self.pending = nil end
     self:clear()
     for _, canvas in pairs(self.strips) do canvas:delete() end
