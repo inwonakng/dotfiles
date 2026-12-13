@@ -12,8 +12,4 @@ vim.diagnostic.config({
 	severity_sort = false, -- default to false
 })
 
-vim.lsp.config("*", {
-	require("blink.cmp").get_lsp_capabilities(),
-})
-
 vim.lsp.enable({ "ty", "lua_ls", "taplo", "harper_ls" })

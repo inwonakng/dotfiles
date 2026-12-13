@@ -1,9 +1,9 @@
 vim.pack.add({
-	"https://github.com/saghen/blink.cmp",
 	"https://github.com/rafamadriz/friendly-snippets",
 	"https://github.com/micangl/cmp-vimtex",
 	"https://github.com/saghen/blink.compat",
 	"https://github.com/saghen/blink.lib",
+	"https://github.com/saghen/blink.cmp",
 })
 
 local cargo_bin = vim.fn.expand("~/.cargo/bin")

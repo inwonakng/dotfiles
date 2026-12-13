@@ -61,14 +61,12 @@ local function esc_str(str)
 end
 
 -- path and git info -----------------------------------------
-local devicons = require("nvim-web-devicons")
-
 local function path_widget(buf_bo, root, fname)
 	local file_name = fn.fnamemodify(fname, ":t")
 
 	local path, icon, hl
 	-- icon, hl = mini_icons.get("file", file_name)
-	icon, hl = devicons.get_icon(fname, nil, { default = true })
+	icon, hl = require("nvim-web-devicons").get_icon(fname, nil, { default = true })
 	hl = hl or "NonText"
 	icon = " " .. (icon or "") .. " "
 

@@ -106,3 +106,18 @@ vim.api.nvim_create_autocmd("FileType", {
 		end, { buffer = event.buf, desc = "Delete selected list entries" })
 	end,
 })
+
+vim.api.nvim_create_autocmd("PackChanged", {
+	callback = function(ev)
+		local name, kind = ev.data.spec.name, ev.data.kind
+		if name == "nvim-treesitter" and kind == "update" then
+			if not ev.data.active then
+				vim.cmd.packadd("nvim-treesitter")
+			end
+			vim.cmd("TSUpdate")
+		elseif name == "markdown-preview.nvim" and (kind == "install" or kind == "update") then
+			local app_dir = vim.fn.stdpath("data") .. "/site/pack/core/opt/markdown-preview.nvim/app"
+			vim.fn.jobstart({ "npx", "--yes", "yarn", "install" }, { cwd = app_dir })
+		end
+	end,
+})
