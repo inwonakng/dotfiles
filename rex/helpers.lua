@@ -222,6 +222,40 @@ rex.action{
 }
 
 ---------------------------------------------------------------------------
+-- Move the current session up/down the sidebar's session order. Rex has
+-- client.tab.move.* for tabs but no action for sessions; session.move
+-- places a session just before another, or at the end without one.
+---------------------------------------------------------------------------
+
+rex.action{
+  name = "move_session",
+  title = "Move Session Up/Down",
+  category = "Dotfiles",
+  args = { direction = "string" }, -- "previous" or "next"
+  run = function(ctx, args)
+    if args.direction ~= "previous" and args.direction ~= "next" then
+      error("direction must be previous or next", 0)
+    end
+    local sessions = call("session.list", {}).sessions or {}
+    for i, s in ipairs(sessions) do
+      if s.session_id == ctx.session_id then
+        local before
+        if args.direction == "previous" then
+          if i == 1 then return end
+          before = sessions[i - 1].session_id
+        else
+          if i == #sessions then return end
+          local after_next = sessions[i + 2] -- nil: move to the end
+          before = after_next and after_next.session_id
+        end
+        call("session.move", { session_id = s.session_id, before_session_id = before })
+        return
+      end
+    end
+  end,
+}
+
+---------------------------------------------------------------------------
 -- Transfer (replaces transfer.sh), with pickers in the command palette.
 ---------------------------------------------------------------------------
 

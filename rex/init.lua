@@ -67,6 +67,8 @@ leader("ctrl+n", "session.next")
 leader("ctrl+p", "session.previous")
 rex.bind("ctrl+cmd+[", "session.previous")
 rex.bind("ctrl+cmd+]", "session.next")
+leader("shift+,", "move_session", { direction = "previous" }) -- C-w <
+leader("shift+.", "move_session", { direction = "next" }) -- C-w >
 leader("shift+s", "session.rename")
 leader("s", "session.switch")
 
