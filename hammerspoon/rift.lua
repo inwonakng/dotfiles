@@ -432,6 +432,14 @@ local function stopWatchingInput(guard)
     inputGuards[guard] = nil
 end
 
+local function activateWindow(native, app)
+    -- Unlike hs.window:focus(), this has no delayed Finder becomeMain callback
+    -- which could steal focus back after the user moves on.
+    assert(native:becomeMain(), "Cannot make Rift window main")
+    assert(app:setFrontmost(false), "Cannot activate Rift window application")
+    assert(native:raise(), "Cannot raise Rift focus target")
+end
+
 local function focusWindow(window, afterFocus, expectedWorkspace, valid, space)
     local revision, initial, initialApp = workspaceRevision, focusedId(), frontmostPid()
     local windows, workspace = context(space)
@@ -445,13 +453,7 @@ local function focusWindow(window, afterFocus, expectedWorkspace, valid, space)
     if available.is_floating ~= window.is_floating then return false end
     local native, app = nativeWindow(window)
     local id = native:id()
-    if initial ~= id then
-        -- Unlike hs.window:focus(), this has no delayed Finder becomeMain callback
-        -- which could steal focus back after the user moves on.
-        assert(native:becomeMain(), "Cannot make Rift window main")
-        assert(app:setFrontmost(false), "Cannot activate Rift window application")
-        assert(native:raise(), "Cannot raise Rift focus target")
-    end
+    if initial ~= id then activateWindow(native, app) end
     local deadline = now() + 1
     local timeoutError = (afterFocus and "Floating window order did not settle for Rift window "
         or "Native focus did not reach Rift window ") .. tostring(window.window_server_id)
@@ -888,6 +890,21 @@ function M.switchWorkspace(selector)
         local args = { "execute", "workspace", "last" }
         if destination then
             args = { "execute", "workspace", "switch", tostring(destination.index) }
+            -- Native activation lets Rift enter on the float instead of raising a
+            -- tile first. Rift's window focus command only works locally.
+            local target = History.find(destination.windows, remembered[destination.id])
+            if target and target.is_floating and destination.id ~= source.id then
+                local intent = focusIntent
+                local ok = pcall(function() activateWindow(nativeWindow(target)) end)
+                if ok then
+                    local _, active = context()
+                    -- Normal workspace entry handles stacking. Only fall back to
+                    -- an explicit switch if Rift didn't follow the activation.
+                    if active ~= source.id or revision ~= workspaceRevision or intent ~= focusIntent then return end
+                    local currentId = focusedId()
+                    if currentId ~= initial and currentId ~= target.window_server_id then return end
+                end
+            end
         end
         cli(args)
         local switchedRevision = workspaceRevision
