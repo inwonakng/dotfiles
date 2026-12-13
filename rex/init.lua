@@ -55,7 +55,7 @@ end
 leader(".", "client.tab.move.forward")
 leader(",", "client.tab.move.backward")
 leader("shift+r", "client.tab.rename")
-leader("w", "client.sidebar.filter.focus") -- type to filter sidebar tabs
+leader("w", "client.sidebar.toggle") -- show/hide the vertical tab sidebar
 -- cmd+[ / cmd+]: focus history across tabs and sessions (replaces Rex's
 -- default pane.focus_previous/next, which cycle panes in layout order).
 rex.bind("cmd+[", "client.navigate.back")
