@@ -2,6 +2,7 @@ local Servers = { hosts = {} }
 local rex = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
 local script = os.getenv("HOME") .. "/.config/rex/picker.lua"
 local log = hs.logger.new("rex-picker")
+local retryMin, retryMax = 1, 30
 
 -- A task callback can split a JSON line or deliver several at once.
 local function stream(host, mode, receive, finished)
@@ -44,33 +45,52 @@ local function writer(host)
     end)
 end
 
-local function connect(host, changed)
+local function connect(host)
+    if host.retry then host.retry:stop(); host.retry = nil end
     if host.client and not host.writer then host.writer = writer(host) end
     if host.reader then return end
     host.reader = stream(host, "watch", function(message)
+        host.live, host.delay = true, nil
         if message.client then
             host.label, host.client = message.client, message.client
             host.writer = writer(host)
             for _, name in ipairs(message.hosts) do
                 local other = { id = name, label = name, client = message.client, remote = true }
                 table.insert(Servers.hosts, other)
-                connect(other, changed)
+                connect(other)
             end
         else
             host.children = message.sessions
         end
-        changed()
+        Servers.changed()
     end, function()
         if host.writer and not host.stopped then host.writer:closeInput() end
-        host.reader, host.children = nil, nil
-        if not host.remote and host == Servers.hosts[1] then Servers.stop() end
-        changed()
+        host.reader, host.live = nil, false
+        if host.stopped then return end
+        if not host.remote and host == Servers.hosts[1] then
+            Servers.stop()
+        else
+            -- Keep the last tree visible and reconnect in the background.
+            host.delay = math.min((host.delay or retryMin / 2) * 2, retryMax)
+            host.retry = hs.timer.doAfter(host.delay, function()
+                host.retry = nil
+                if not host.stopped then connect(host) end
+            end)
+        end
+        Servers.changed()
     end)
 end
 
+-- nil once the current connection has published, else why the tree is stale.
+function Servers.status(host)
+    if host.live then return nil end
+    return host.reader and "loading" or "offline"
+end
+
 function Servers.start(changed)
+    Servers.changed = changed
     if #Servers.hosts == 0 then Servers.hosts[1] = { id = "local", label = "local" } end
-    for _, host in ipairs(Servers.hosts) do connect(host, changed) end
+    for _, host in ipairs(Servers.hosts) do connect(host) end
 end
 
 function Servers.select(row)
@@ -83,6 +103,7 @@ end
 function Servers.stop()
     for _, host in ipairs(Servers.hosts) do
         host.stopped = true
+        if host.retry then host.retry:stop() end
         if host.reader then host.reader:terminate() end
         if host.writer then host.writer:closeInput() end
     end

@@ -12,6 +12,13 @@ local text, muted, blue, gold = "#d7dbe7", "#98a2ba", "#91bdff", "#ffda80"
 local statusColors = { error = "#ff8080", blocked = gold, working = blue, done = "#a6d189" }
 local blinkInterval = 0.5
 
+-- Animated in place, like the caret, so a spinning host doesn't redraw rows.
+local spinInterval = 0.08
+local spinFrames = {}
+for _, glyph in ipairs({ "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏" }) do
+    table.insert(spinFrames, hs.styledtext.new(glyph, { font = { name = "Menlo", size = 14 }, color = { hex = blue } }))
+end
+
 -- AppKit's search template is the magnifyingglass SF Symbol. Tint it once
 -- since canvas draws template images in black even on dark backgrounds.
 local iconSize = 18
@@ -56,6 +63,7 @@ local function draw()
     if s.query == "" then line(x + 4, y, textWidth - 4, "Search sessions, tabs, panes...", muted) end
     local numberWidth = s.showNumbers and (#tostring(#s.numbered) * 9 + 8) or 0
     local cursor = s.cursor or 1
+    s.spinners = {}
     s.top = math.max(1, cursor - s.limit + 1, math.min(s.top, cursor, #s.rows - s.limit + 1))
     for i = s.top, math.min(#s.rows, s.top + s.limit - 1) do
         local row = s.rows[i]
@@ -70,13 +78,18 @@ local function draw()
             line(s.w - 82, y, 70, row.kind, muted)
             x = x + 18
         end
-        line(x, y, s.w - x - 108, row.label, row.target and text or blue, row.marks)
+        local stale = not row.target and servers.status(row.host)
+        if stale == "loading" then
+            local id = "spinner" .. i
+            table.insert(s.spinners, id)
+            table.insert(elements, { type = "text", id = id, text = spinFrames[s.frame],
+                frame = { x = s.w - 104, y = y, w = 18, h = 21 } })
+        end
+        if stale then line(s.w - 82, y, 70, stale, muted) end
+        line(x, y, s.w - x - 108, row.label, row.target and text or stale and muted or blue, row.marks)
     end
     if #s.rows == 0 then line(18, resultsY, s.w - 36, "No matches", muted) end
     local status = "↑↓ move  Tab fold  Shift-Tab all  Ctrl-U/D ½ page  Enter select  Esc cancel"
-    for _, host in ipairs(servers.hosts) do
-        if not host.children then status = host.label .. (host.reader and ": loading..." or ": offline") end
-    end
     if s.showNumbers then
         status = "Type a number to highlight  Release Cmd, then press Enter to select"
         if s.digits and not s.cursor then status = "No entry " .. s.digits end
@@ -103,6 +116,7 @@ end
 local function close()
     if not state then return end
     state.blink:stop()
+    state.spin:stop()
     state.keys:stop()
     state.canvas:delete()
     state = nil
@@ -228,6 +242,12 @@ local function open(_, params)
         showNumbers = hs.eventtap.checkKeyboardModifiers().cmd, query = "", expanded = {},
         keys = hs.eventtap.new({ types.keyDown, types.flagsChanged }, keypress) }
     state.caretVisible = true
+    state.frame, state.spinners = 1, {}
+    state.spin = hs.timer.doEvery(spinInterval, function()
+        if #state.spinners == 0 then return end
+        state.frame = state.frame % #spinFrames + 1
+        for _, id in ipairs(state.spinners) do canvas[id].text = spinFrames[state.frame] end
+    end)
     state.blink = hs.timer.doEvery(blinkInterval, function()
         state.caretVisible = not state.caretVisible
         canvas.input.text = state.caretVisible and state.withCaret or state.withoutCaret
