@@ -29,6 +29,6 @@ end
 
 rift = start("rift") -- Also called from Rift's keybindings via hs.ipc.
 if rift then start("rex.summon", rift) end
-start("edit-popup")
+start("edit-popup", rift)
 start("scroll")
 start("hints")

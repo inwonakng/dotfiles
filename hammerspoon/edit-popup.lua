@@ -8,7 +8,8 @@ require("hs.window")
 require("hs.pasteboard")
 local M = {}
 local log = hs.logger.new("edit-popup", "info")
-local titlePrefix = "Hammerspoon Edit Popup "
+local Rex = require("rex.summon")
+local rift
 local moduleDirectory = assert(debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$"))
 local active, tap
 local fail, restoreClipboard
@@ -231,59 +232,40 @@ local function returnToInput(session, edited)
     later(0.05, check)
 end
 
-local function cancel(session)
-    active = nil
-    removeFiles(session)
-    -- Return after cancelling in the popup, but do not steal focus if the user
-    -- already moved elsewhere while the editor was closing.
-    local focused = hs.window.focusedWindow()
-    if session.popup and (not focused or focused:id() == session.popup:id())
-        and session.element:isValid() then
-        session.window:focus()
-        session.element:setAttributeValue("AXFocused", true)
-    end
-end
-
-local function findPopup(session)
-    for _, window in ipairs(hs.window.allWindows()) do
-        local app = window:application()
-        if app and app:bundleID() == "com.mitchellh.ghostty" and window:title() == session.title then
-            return window
+local function finish(session, result, refocus)
+    if active ~= session then return end
+    if result == "apply\n" then
+        local edited = readFile(session.directory .. "/buffer.txt")
+        if not edited then fail(session, "Cannot read the edited text."); return end
+        returnToInput(session, edited)
+    elseif result == "cancel\n" then
+        active = nil
+        removeFiles(session)
+        if refocus and session.element:isValid() then
+            session.window:focus()
+            session.element:setAttributeValue("AXFocused", true)
         end
+    else
+        fail(session, "Neovim did not exit successfully. Nothing pasted.")
     end
 end
 
 local function watch(session)
     if active ~= session then return end
-    local ok, err = pcall(function()
-        local result = readFile(session.directory .. "/result")
-        if result then
-            if result == "apply\n" then
-                local edited = readFile(session.directory .. "/buffer.txt")
-                if not edited then fail(session, "Cannot read the edited text."); return end
-                returnToInput(session, edited)
-            elseif result == "cancel\n" then
-                cancel(session) -- Never writes to the source or clipboard.
-            else
-                fail(session, "Neovim did not exit successfully. Nothing pasted.")
-            end
-            return
-        end
-        local popup = not session.popup and findPopup(session) or nil
-        if popup then
-            session.popup = popup
-            session.popupElement = hs.axuielement.windowElement(popup)
-        elseif session.popupElement and not session.popupElement:isValid() then
-            -- Closing the window sends SIGHUP; it never authorizes applying.
-            cancel(session)
-            return
-        elseif not session.popup and hs.timer.secondsSinceEpoch() > session.launchDeadline then
-            fail(session, "Ghostty did not open the editor window.")
-            return
-        end
+    local result = readFile(session.directory .. "/result")
+    if not session.popupElement or not session.popupElement:isValid() or not Rex.showingPopup(session.popup) then
+        result = "cancel\n"
+    end
+    if not result then
         later(0.15, function() watch(session) end)
+        return
+    end
+    local focused = hs.window.focusedWindow()
+    local refocus = not focused or focused:id() == session.popup.window:id()
+    Rex.closePopup(session.popup, run, notify, function()
+        local ok, err = pcall(finish, session, result, refocus)
+        if not ok then fail(session, tostring(err)) end
     end)
-    if not ok then fail(session, tostring(err)) end
 end
 
 local function executable(name)
@@ -295,8 +277,7 @@ end
 
 local function launch(session)
     local nvim = executable("nvim")
-    local ghostty = hs.application.pathForBundleID("com.mitchellh.ghostty")
-    if not nvim or not ghostty then fail(session, "Neovim or Ghostty was not found."); return end
+    if not nvim then fail(session, "Neovim was not found."); return end
     local temporary = (os.getenv("TMPDIR") or "/tmp/"):gsub("/+$", "")
     run("/usr/bin/mktemp", { "-d", temporary .. "/hs-edit-popup.XXXXXX" }, function(code, stdout, stderr)
         if active ~= session then return end
@@ -309,27 +290,29 @@ local function launch(session)
             local file = assert(io.open(session.directory .. "/buffer.txt", "wb"))
             assert(file:write(session.initial))
             assert(file:close())
-            session.title = titlePrefix .. session.directory:match("[^/]+$")
-            local function quote(value) return "'" .. value:gsub("'", "'\\''") .. "'" end
-            local command = table.concat({ "/bin/bash", quote(moduleDirectory .. "/edit-popup.sh"),
-                quote(nvim), quote(moduleDirectory .. "/edit-popup-nvim.lua"), quote(session.directory) }, " ")
-            session.launchDeadline = hs.timer.secondsSinceEpoch() + 15
-            -- Ghostty owns initial sizing (grid cells); Rift only floats the popup.
-            run("/usr/bin/open", { "-na", ghostty, "--args", "--title=" .. session.title,
-                "--window-width=78", "--window-height=10",
-                "--window-save-state=never", "--quit-after-last-window-closed=true", "--initial-window=true",
-                "--wait-after-command=false", "--confirm-close-surface=false", "--working-directory=" .. session.directory,
-                "-e", "/bin/bash", "-c", command }, function(exit, _, errors)
-                if exit ~= 0 then fail(session, "Cannot launch Ghostty: " .. errors) end
+            session.popup = {
+                label = session.directory:match("[^/]+$"), directory = session.directory,
+                command = { "/bin/bash", moduleDirectory .. "/edit-popup.sh", nvim,
+                    moduleDirectory .. "/edit-popup-nvim.lua", session.directory },
+            }
+            Rex.openPopup(rift, session.popup, function(message)
+                if message or active ~= session then
+                    Rex.closePopup(session.popup, run, notify, function() fail(session, tostring(message)) end)
+                    return
+                end
+                later(0, function()
+                    session.popupElement = hs.axuielement.windowElement(session.popup.window)
+                    watch(session)
+                end)
             end)
-            watch(session)
         end)
         if not ok then fail(session, tostring(err)) end
     end)
 end
 
-function M.start()
+function M.start(controller)
     if tap then return end
+    rift = assert(controller, "Rift is required for Rex edit popups")
     local types = hs.eventtap.event.types
     local swallowed = false
     tap = hs.eventtap.new({ types.keyDown, types.keyUp }, function(event)

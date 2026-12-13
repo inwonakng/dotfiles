@@ -958,7 +958,7 @@ end
 -- Move the specific native window, never whichever one happens to have focus
 -- when the CLI runs. Parking preserves the session and its running programs.
 local returnTo = {}
-local function summonWindow(target, resolve, uninterrupted)
+local function summonWindow(target, resolve, uninterrupted, popupSize)
     local origin = focusedId()
     local here, stash
     local floatingPids = {}
@@ -1014,7 +1014,7 @@ local function summonWindow(target, resolve, uninterrupted)
         if back and uninterrupted() then focus(back, nil, here.id, uninterrupted) end
         return
     end
-    if origin ~= id then returnTo[target] = previous end
+    if origin ~= id and not popupSize then returnTo[target] = previous end
     if source.id ~= here.id then
         move(here)
         window, source = locate()
@@ -1040,19 +1040,26 @@ local function summonWindow(target, resolve, uninterrupted)
     end
     if not uninterrupted() then return end
     local frame = screen:frame()
-    native:setFrame({ x = frame.x + 0.1 * frame.w, y = frame.y + 0.075 * frame.h,
-        w = 0.8 * frame.w, h = 0.85 * frame.h }, 0)
+    local w = popupSize and math.min(popupSize.w, frame.w) or 0.8 * frame.w
+    local h = popupSize and math.min(popupSize.h, frame.h) or 0.85 * frame.h
+    native:setFrame({ x = frame.x + (frame.w - w) / 2, y = frame.y + (frame.h - h) / 2,
+        w = w, h = h }, 0)
     if configure then configure(ensureFocus) end
 end
 
-function M.summon(target, resolve)
+function M.summon(target, resolve, popupSize, finished)
     focusIntent = focusIntent + 1
     enqueue(function()
         local guard, uninterrupted = watchInput()
-        if not guard then return end
-        local ok, err = pcall(summonWindow, target, resolve, uninterrupted)
+        if not guard then
+            if finished then finished("Cannot monitor input") end
+            return
+        end
+        local ok, err = pcall(summonWindow, target, resolve, uninterrupted, popupSize)
         stopWatchingInput(guard)
-        if not ok then
+        if finished then
+            finished(err)
+        elseif not ok then
             log.e(tostring(err))
             hs.alert.show("Cannot summon " .. target .. ": " .. tostring(err):sub(1, 100))
         end

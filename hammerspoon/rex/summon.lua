@@ -46,7 +46,7 @@ local function waitFor(sleep, check, message)
     error(message, 0)
 end
 
-local function resolve(target, run, sleep, uninterrupted, floatingPids)
+local function resolve(target, run, sleep, uninterrupted, floatingPids, popup)
     local app = hs.application.get(appID)
     if not app then
         assert(hs.application.launchOrFocusByBundleID(appID), "Cannot launch Rex")
@@ -59,8 +59,8 @@ local function resolve(target, run, sleep, uninterrupted, floatingPids)
     local function sessions()
         return json({ "ls", "--json" }).sessions or {}
     end
-    local before = sessions()
-    local window, session = findWindow(app, target, before, floatingPids)
+    local window, session
+    if not popup then window, session = findWindow(app, target, sessions(), floatingPids) end
     if window then
         remembered[target] = window:id()
         return window
@@ -91,6 +91,7 @@ local function resolve(target, run, sleep, uninterrupted, floatingPids)
         return candidate
     end, "Rex did not open a new window")
 
+    if popup then popup.window, popup.client = window, client end
     -- Rift calls this only after floating and sizing the window.
     return window, function(ensureFocus)
         local starter = waitFor(sleep, function()
@@ -114,7 +115,15 @@ local function resolve(target, run, sleep, uninterrupted, floatingPids)
             session = { label = target, session_id = starter }
         else
             if not session then
-                if target == "agents" then
+                if popup then
+                    -- Keep the terminal until Hammerspoon reads the result. Otherwise
+                    -- Rex may show a different session in this window on exit.
+                    local created = json({ "new", target, "--json", "--cwd", popup.directory,
+                        "--shell=none", "--keep-open", "--", table.unpack(popup.command) })
+                    popup.id = created.session_id
+                    popup.block = created.initial_windows[1].block_ids[1]
+                    session = { label = target, session_id = popup.id }
+                elseif target == "agents" then
                     -- Let Pi Console create and register its own Overview, but keep
                     -- navigation here so the invoking Rex window stays untouched.
                     local bin = os.getenv("HOME") .. "/.local/bin/pi-console"
@@ -123,7 +132,7 @@ local function resolve(target, run, sleep, uninterrupted, floatingPids)
                 elseif target == "chat" then
                     run(rex, { "new", target, "--cwd", os.getenv("HOME"), "--", "irssi" })
                 end
-                session = select(2, findWindow(app, target, sessions(), floatingPids))
+                session = session or select(2, findWindow(app, target, sessions(), floatingPids))
                 assert(session, "Rex session did not start: " .. target)
             end
             -- session.select is scoped to the starter, but the Mac client can
@@ -133,7 +142,7 @@ local function resolve(target, run, sleep, uninterrupted, floatingPids)
             run(rex, { "-C", client, "do", "-s", starter, "-b", block, "session.select", "session_id=" .. session.session_id })
         end
         waitFor(sleep, function() return matches(window:title(), session.label) end, "Rex did not open " .. session.label)
-        remembered[target] = window:id()
+        if popup then popup.attached = true else remembered[target] = window:id() end
         -- Never clean up an existing session, or a starter that received input,
         -- gained panes, changed layout, or started a foreground job.
         if starter ~= session.session_id and uninterrupted() then
@@ -148,6 +157,62 @@ local function resolve(target, run, sleep, uninterrupted, floatingPids)
             end
         end
     end
+end
+
+function M.openPopup(rift, popup, finished)
+    rift.summon(popup.label, function(target, run, sleep, uninterrupted, floatingPids)
+        return resolve(target, run, sleep, uninterrupted, floatingPids, popup)
+    end, { w = 800, h = 310 }, function(err)
+        if not err and not popup.attached then err = "Rex popup interrupted" end
+        finished(err)
+    end)
+end
+
+function M.showingPopup(popup)
+    return popup.window and matches(popup.window:title() or "", popup.label)
+end
+
+function M.closePopup(popup, run, notify, finished)
+    if not popup.id then finished(); return end
+    -- Closing a native window detaches it; the server session lives on.
+    -- Only destroy a session if it still contains just our editor.
+    run(rex, { "api", "call", "-s", popup.id, "session.list_blocks" }, function(code, output, errors)
+        local view = code == 0 and hs.json.decode(output)
+        if not view then
+            notify("Cannot inspect Rex editor: " .. errors)
+            finished()
+            return
+        end
+        local function cleanup(method, params)
+            run(rex, { "api", "call", "-s", popup.id, method, params }, function(exit, _, stderr)
+                if exit ~= 0 then notify("Cannot close Rex editor: " .. stderr) end
+                finished()
+            end)
+        end
+        local blocks = view.blocks or {}
+        if #blocks > 1 or (#blocks == 1 and blocks[1].block_id ~= popup.block) then
+            for _, block in ipairs(blocks) do
+                if block.block_id == popup.block then
+                    cleanup("block.close", hs.json.encode({ block_id = popup.block }))
+                    return
+                end
+            end
+            finished()
+            return
+        end
+        -- Rex disables the AX close button. Its close action can consult the
+        -- key window, so issue it before returning focus, only for our popup.
+        local focused = hs.window.focusedWindow()
+        if #blocks == 1 and focused and focused:id() == popup.window:id() and M.showingPopup(popup) then
+            run(rex, { "-C", popup.client, "do", "-s", popup.id, "-b", popup.block, "client.window.close" },
+                function(exit, _, stderr)
+                    if exit ~= 0 then notify("Cannot close Rex window: " .. stderr) end
+                    cleanup("session.destroy")
+                end)
+        else
+            cleanup("session.destroy")
+        end
+    end)
 end
 
 function M.start(rift)
