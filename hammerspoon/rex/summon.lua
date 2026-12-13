@@ -3,8 +3,7 @@
 local M = {}
 local appID = "com.superlogical.rex"
 local rex = "/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
-local keys = { a = "agents", q = "scratch", e = "mc", c = "chat" }
-local programs = { mc = "mc", chat = "irssi" }
+local keys = { a = "agents", q = "scratch", c = "chat" }
 local tap, pending, dispatch
 local remembered = {}
 
@@ -115,8 +114,8 @@ local function resolve(target, run, sleep, uninterrupted)
                     local bin = os.getenv("HOME") .. "/.local/bin/pi-console"
                     if hs.fs.attributes(bin .. "-dev") then bin = bin .. "-dev" end
                     run("/usr/bin/env", { "PI_CONSOLE_REX_CLIENT_STEP=1", bin, "rex", "overview", block })
-                else
-                    run(rex, { "new", target, "--cwd", os.getenv("HOME"), "--", assert(programs[target]) })
+                elseif target == "chat" then
+                    run(rex, { "new", target, "--cwd", os.getenv("HOME"), "--", "irssi" })
                 end
                 session = select(2, findWindow(app, target, sessions()))
                 assert(session, "Rex session did not start: " .. target)

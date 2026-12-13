@@ -83,7 +83,7 @@ leader("shift+p", "pane.paste")
 leader("shift+v", "edit_scrollback")
 
 -- The Mac owns the floating windows, even when the current pane is remote.
-for key, target in pairs{ a = "agents", q = "scratch", e = "mc", c = "chat" } do
+for key, target in pairs{ a = "agents", q = "scratch", c = "chat" } do
   local name = "summon_" .. target
   local url = "hammerspoon://rex-summon?target=" .. target
   rex.action{
