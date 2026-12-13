@@ -25,7 +25,8 @@ end
 function History.new(cache, save, focus, now, stackFloats, nativeFocused)
     return setmetatable({
         cache = cache, save = save, focus = focus, now = now,
-        stackFloats = stackFloats, nativeFocused = nativeFocused, active = {}, pending = {}, recent = {},
+        stackFloats = stackFloats, nativeFocused = nativeFocused,
+        active = {}, previous = {}, pending = {}, recent = {},
     }, History)
 end
 
@@ -90,6 +91,30 @@ function History:seed(space, workspaces)
     end
 end
 
+local function eventWorkspace(event)
+    local identity = event.workspace_id
+    return string.format("VirtualWorkspaceId(%dv%d)", identity.idx, identity.version)
+end
+
+-- Observe transitions before queued focus queries can skip a short-lived visit.
+function History:workspaceChanged(event)
+    local space, incoming = event.space_id, eventWorkspace(event)
+    if self.active[space] ~= incoming then
+        self.previous[space] = self.active[space]
+        self.active[space] = incoming
+    end
+end
+
+function History:previousWorkspace(source, workspaces)
+    for space, active in pairs(self.active) do
+        if active == source.id then
+            for _, workspace in ipairs(workspaces) do
+                if workspace.id == self.previous[space] then return workspace end
+            end
+        end
+    end
+end
+
 function History:selectGroup(workspace, target, up, valid, space)
     local failures = {}
     local selected = self.focus(target, up and function(windows)
@@ -126,8 +151,7 @@ function History:handle(event, workspaces)
     end
     if event.type ~= "workspace_changed" and event.type ~= "focused_window_changed" then return end
     local space = event.space_id
-    local identity = event.workspace_id
-    local workspaceId = string.format("VirtualWorkspaceId(%dv%d)", identity.idx, identity.version)
+    local workspaceId = eventWorkspace(event)
     local workspace
     for _, candidate in ipairs(workspaces) do
         if candidate.id == workspaceId and candidate.is_active then workspace = candidate; break end
@@ -135,7 +159,6 @@ function History:handle(event, workspaces)
     if not workspace then return end
 
     if event.type == "workspace_changed" then
-        self.active[space] = workspaceId
         self.pending[space] = { workspace = workspaceId, deadline = self.now() + 0.2 }
         self:enter(space, workspace)
         return

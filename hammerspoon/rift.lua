@@ -773,6 +773,7 @@ local function connect(pids)
                 -- Observe switches immediately, not after a yielding focus action.
                 if event.type == "workspace_changed" then
                     if picker then picker:cancel("rift-workspace-changed") end
+                    history:workspaceChanged(event)
                     workspaceRevision = workspaceRevision + 1
                     workspaceRevisions[event.space_id] = (workspaceRevisions[event.space_id] or 0) + 1
                     centerTarget = nil
@@ -862,8 +863,8 @@ requestRecovery = function()
     end)
 end
 
--- A nil selector delegates last-workspace tracking to Rift. Explicit shortcuts
--- restore cached focus; app-driven entry and moved-window-follow stay native.
+-- Alt+Tab uses the same direct focus path as named and numbered shortcuts.
+-- Fall back to Rift's "last" until a previous workspace has been observed.
 function M.switchWorkspace(selector)
     focusIntent = focusIntent + 1
     assert(selector == nil or type(selector) == "number" or type(selector) == "string",
@@ -882,6 +883,7 @@ function M.switchWorkspace(selector)
         end
         if not source or (selector ~= nil and not destination) then return end
         local controller = history or History.new(cache, save, focus, now, stackFloats, nativeFocused)
+        if selector == nil then destination = controller:previousWorkspace(source, workspaces) end
         controller:remember(source.id, nativeFocused(source.windows))
         -- Save references before the switch, not after automatic entry can record
         -- Rift's incoming tile. Snapshot every workspace for the unknown "last".
