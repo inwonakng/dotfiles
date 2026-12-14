@@ -45,3 +45,4 @@ claude/file-history
 /.todo
 /.notes
 /lazygit/state.yml.lock
+/pi/agent/pi-console/session-trust
