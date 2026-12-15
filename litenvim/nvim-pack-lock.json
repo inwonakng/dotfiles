@@ -29,7 +29,7 @@
       "src": "https://github.com/micangl/cmp-vimtex"
     },
     "conform.nvim": {
-      "rev": "a4938f667f36de219b97becb363c6d2296150ef2",
+      "rev": "d016443b1275c990cb7b278777e1129ee403191f",
       "src": "https://github.com/stevearc/conform.nvim"
     },
     "copilot.lua": {
@@ -53,7 +53,7 @@
       "src": "https://github.com/rafamadriz/friendly-snippets"
     },
     "fzf-lua": {
-      "rev": "41227d14a242d433002bdbbf67b50d6d6a538de8",
+      "rev": "95fc5ce26f6be47d54817574589f91c3306dbbe2",
       "src": "https://github.com/ibhagwan/fzf-lua"
     },
     "gitsigns.nvim": {
@@ -93,7 +93,7 @@
       "src": "https://github.com/catgoose/nvim-colorizer.lua"
     },
     "nvim-extras": {
-      "rev": "d07d06adf67c1ea18887eecf2f0d386dbf37c1df",
+      "rev": "7c5a93c0be558a543aef119f64be6ee6f3eb771d",
       "src": "https://github.com/inwonakng/nvim-extras"
     },
     "nvim-notify": {
@@ -109,7 +109,7 @@
       "src": "https://github.com/nvim-treesitter/nvim-treesitter-context"
     },
     "nvim-web-devicons": {
-      "rev": "ff24e6b2dca4468aceb55418aa6938273dadb8eb",
+      "rev": "f7a6f1276208888ccea56ffb0f28cf4262b6b3ba",
       "src": "https://github.com/nvim-tree/nvim-web-devicons"
     },
     "nvumi": {
@@ -121,7 +121,7 @@
       "src": "https://github.com/obsidian-nvim/obsidian.nvim"
     },
     "oil.nvim": {
-      "rev": "a4f13bead0adbae0744ed8b9920144c9852e8a0f",
+      "rev": "4111fbea7a68b1f64527f3e531f78be895b286ee",
       "src": "https://github.com/stevearc/oil.nvim"
     },
     "outline.nvim": {
@@ -129,7 +129,7 @@
       "src": "https://github.com/hedyhli/outline.nvim"
     },
     "overseer.nvim": {
-      "rev": "0c2e3e4d78ef2a816a994389146ffcdeebb8938c",
+      "rev": "7ce566643eab52317c8444ccb99e812da0f85b20",
       "src": "https://github.com/stevearc/overseer.nvim"
     },
     "persistence.nvim": {
@@ -145,7 +145,7 @@
       "src": "https://github.com/MeanderingProgrammer/render-markdown.nvim"
     },
     "sidekick.nvim": {
-      "rev": "eceeccc458b7ffc5fb90da431cfd8d7fa49e56e1",
+      "rev": "e22f2d19e06440123ef03060952eae1b9a3e66d5",
       "src": "https://github.com/folke/sidekick.nvim"
     },
     "tiny-cmdline.nvim": {
