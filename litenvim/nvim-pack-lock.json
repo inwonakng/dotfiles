@@ -68,21 +68,9 @@
       "rev": "a923f5fc5ba36a3b17e289dc35dc17f66d0548ee",
       "src": "https://github.com/iamcco/markdown-preview.nvim"
     },
-    "markdown-table-wrap.nvim": {
-      "rev": "d24b66b80ba43f93c1fbc80e9408acc71dc05fcc",
-      "src": "https://github.com/ice345/markdown-table-wrap.nvim"
-    },
     "mason.nvim": {
       "rev": "2a6940af80375532e5e9e7c1f2fc6319a1b7a69d",
       "src": "https://github.com/williamboman/mason.nvim"
-    },
-    "noice.nvim": {
-      "rev": "7bfd942445fb63089b59f97ca487d605e715f155",
-      "src": "https://github.com/folke/noice.nvim"
-    },
-    "nui.nvim": {
-      "rev": "10fc361835c856ba4233ef5ea135b919bf3dce97",
-      "src": "https://github.com/MunifTanjim/nui.nvim"
     },
     "nvim-autopairs": {
       "rev": "3172f40c16563db871a58f20d205c710ad782311",
@@ -96,10 +84,6 @@
       "rev": "d07d06adf67c1ea18887eecf2f0d386dbf37c1df",
       "src": "https://github.com/inwonakng/nvim-extras"
     },
-    "nvim-notify": {
-      "rev": "8701bece920b38ea289b457f902e2ad184131a5d",
-      "src": "https://github.com/rcarriga/nvim-notify"
-    },
     "nvim-treesitter": {
       "rev": "194492ac65136f5ad94e1815624cc8c2c59851c1",
       "src": "https://github.com/nvim-treesitter/nvim-treesitter"
@@ -111,10 +95,6 @@
     "nvim-web-devicons": {
       "rev": "75fe5a7f3097cc31acefe72d8da20edafd6e4ce5",
       "src": "https://github.com/nvim-tree/nvim-web-devicons"
-    },
-    "nvumi": {
-      "rev": "1b96d3229fbfce8f82a8df3a65f4e60bb9be9ba0",
-      "src": "https://github.com/josephburgess/nvumi"
     },
     "obsidian.nvim": {
       "rev": "e8d0c1b26c809cad39c455018a2998ce8c61b326",
@@ -143,18 +123,6 @@
     "render-markdown.nvim": {
       "rev": "d0eec75532054052517b493f70d9e804fb40a35c",
       "src": "https://github.com/MeanderingProgrammer/render-markdown.nvim"
-    },
-    "sidekick.nvim": {
-      "rev": "eceeccc458b7ffc5fb90da431cfd8d7fa49e56e1",
-      "src": "https://github.com/folke/sidekick.nvim"
-    },
-    "tiny-cmdline.nvim": {
-      "rev": "b6ed33cd5ad1cf862608fce0bba7af7be6430c0c",
-      "src": "https://github.com/rachartier/tiny-cmdline.nvim"
-    },
-    "tiny-inline-diagnostic.nvim": {
-      "rev": "02804864ff560cf99be11ba4e5a0a7ef62f8593b",
-      "src": "https://github.com/rachartier/tiny-inline-diagnostic.nvim"
     },
     "todo-comments.nvim": {
       "rev": "31e3c38ce9b29781e4422fc0322eb0a21f4e8668",
