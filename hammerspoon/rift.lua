@@ -37,8 +37,8 @@ end
 local riftCli = executable("rift-cli")
 local running = false
 local generation = 0
-local jobs, tasks, timers = {}, {}, {}
-local current, history, stream, servers
+local jobs = require("window-jobs")
+local history, stream, servers
 local focusWatch
 local singleDisplay, centerTarget, centerTask, centerTimeout
 local inputGuards = {}
@@ -50,7 +50,7 @@ local indicator, indicatorPending, screenWatcher, screenLayout, spaceWatcher, pi
 local lastError
 local workspaceRevision = 0
 local workspaceRevisions = {} -- History queries are independent across native Spaces.
-local pump, requestRecovery
+local requestRecovery
 
 local function now() return hs.timer.absoluteTime() / 1e9 end
 
@@ -92,117 +92,7 @@ local function save(workspace, key, window)
     schedulePersist()
 end
 
-local function resume(thread, ...)
-    if not running or current ~= thread then return end
-    local ok, err = coroutine.resume(thread, ...)
-    if not ok then
-        lastError = tostring(err)
-        log.e(lastError)
-    end
-    if not ok or coroutine.status(thread) == "dead" then
-        current = nil
-        pump()
-    end
-end
-
-pump = function()
-    if not running or current or #jobs == 0 then return end
-    current = coroutine.create(table.remove(jobs, 1))
-    resume(current)
-end
-
-local function enqueue(fn)
-    if not running then return end
-    table.insert(jobs, fn)
-    pump()
-end
-
--- Await child processes without blocking Hammerspoon's UI/IPC thread. All actions
--- and stream events share this queue so focus history observes the original order.
-local function run(path, args, allowFailure, timeout)
-    local thread = coroutine.running()
-    local task, watchdog
-    local completed, cleaned, timedOut = false, false, false
-    local outputFile = os.tmpname()
-    local ok, errorFile = pcall(os.tmpname)
-    if not ok then os.remove(outputFile); error(errorFile) end
-    local function cleanup()
-        if cleaned then return end
-        cleaned = true
-        for _, file in ipairs({ outputFile, errorFile }) do
-            local removed, err = os.remove(file)
-            if not removed then log.w("Cannot remove task output: " .. tostring(err)) end
-        end
-    end
-    local function readOutput(file)
-        local handle = assert(io.open(file, "rb"))
-        local data, err = handle:read("*a")
-        local closed, closeError = handle:close()
-        assert(data, err)
-        assert(closed, closeError)
-        return data
-    end
-    local function finish(code)
-        if completed then return end
-        completed = true
-        if watchdog then watchdog:stop(); timers[watchdog] = nil end
-        if task then tasks[task] = nil end
-        local captured, stdout, stderr = pcall(function()
-            return readOutput(outputFile), readOutput(errorFile)
-        end)
-        cleanup()
-        if not captured then code, stderr, stdout = -1, tostring(stdout), "" end
-        if timedOut then stderr = "Command timed out: " .. path end
-        -- Leave the native callback before resuming the action coroutine.
-        local settled
-        settled = hs.timer.doAfter(0, function()
-            timers[settled] = nil
-            resume(thread, code, stdout, stderr)
-        end)
-        timers[settled] = true
-    end
-    -- hs.task may deliver streamed bytes after its exit callback (even after a
-    -- zero-delay timer). Files give us complete output at exit without filling
-    -- an undrained pipe on large workspace queries. exec preserves termination
-    -- and exit status; positional arguments avoid shell interpolation.
-    local command = { "-c", 'out=$1; err=$2; shift 2; exec "$@" >"$out" 2>"$err"',
-        "rift-task", outputFile, errorFile, path }
-    for _, argument in ipairs(args) do table.insert(command, argument) end
-    local created
-    created, task = pcall(hs.task.new, "/bin/sh", finish, command)
-    if not created then cleanup(); error(task) end
-    if not task then cleanup(); error("Cannot create task: " .. path) end
-    tasks[task] = cleanup
-    if not task:start() then
-        tasks[task] = nil
-        cleanup()
-        error("Cannot start task: " .. path)
-    end
-    if timeout ~= false then
-        watchdog = hs.timer.doAfter(timeout or 3, function()
-            timedOut = true
-            task:terminate()
-            finish(-1)
-        end)
-        timers[watchdog] = true
-    end
-    local code, stdout, stderr = coroutine.yield()
-    if code ~= 0 and not allowFailure then
-        error(string.format("%s %s: %s (exit %s)", path, table.concat(args, " "), stderr, code))
-    end
-    return stdout, code
-end
-
-local function sleep(seconds)
-    local thread = coroutine.running()
-    local timer
-    timer = hs.timer.doAfter(seconds, function()
-        timers[timer] = nil
-        resume(thread)
-    end)
-    timers[timer] = true
-    coroutine.yield()
-end
+local enqueue, run, sleep = jobs.enqueue, jobs.run, jobs.sleep
 
 local function cli(args) return run(riftCli, args) end
 
@@ -1362,6 +1252,7 @@ function M.start()
     indicator = Indicator.new()
     picker = Picker.new(requestPicker, selectPicker)
     running = true
+    jobs.start(log, function(err) lastError = err end)
     picker:start()
     -- The outline is optional. Its own helper or canvas can fail without
     -- disabling workspace navigation or the Rex summon queue.
@@ -1423,17 +1314,15 @@ function M.stop()
     if heartbeat then heartbeat:stop(); heartbeat = nil end
     if recoveryTimer then recoveryTimer:stop(); recoveryTimer = nil end
     recoveryQueued = nil
-    for timer in pairs(timers) do timer:stop() end
-    for task, cleanup in pairs(tasks) do task:terminate(); cleanup() end
-    jobs, tasks, timers = {}, {}, {}
-    current, expiryQueued = nil, nil
+    jobs.stop()
+    expiryQueued = nil
     persist() -- Flush any coalesced history before shutdown/reload.
 end
 
 function M.status()
     return {
-        running = running, connected = stream ~= nil, queued = #jobs,
-        busy = current ~= nil, lastError = lastError,
+        running = running, connected = stream ~= nil, queued = jobs.queued(),
+        busy = jobs.busy(), lastError = lastError,
         indicator = indicator and indicator:status(), picker = picker and picker:status(),
         border = border and border:status(),
     }

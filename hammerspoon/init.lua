@@ -27,8 +27,17 @@ local function start(name, ...)
     return module
 end
 
-rift = start("rift") -- Also called from Rift's keybindings via hs.ipc.
-if rift then start("rex.summon", rift) end
-start("edit-popup", rift)
+-- Opt in after stopping Rift: hs.settings.set("localWM", true); hs.reload()
+if hs.settings.get("localWM") then
+    wm = start("wm")
+    if not wm then hs.alert.show("Window manager failed to start. Check the Hammerspoon console.") end
+else
+    rift = start("rift") -- Also called from Rift's keybindings via hs.ipc.
+end
+local controller = wm or rift
+if controller then
+    start("rex.summon", controller)
+    start("edit-popup", controller)
+end
 start("scroll")
 start("hints")
