@@ -6,7 +6,6 @@ local styledtext = require("hs.styledtext")
 local AX = require("nav.ax")
 local Overlay = require("nav.overlay")
 local Session = require("nav.session")
-local addSafariHints = require("nav.safari")
 
 local M = {}
 local session, hintKey, searchKey
@@ -130,12 +129,10 @@ function M.scan(context, search, checkpoint)
             if #targets >= hintLimit then return targets end
         end
     end
-    local webViewport
     AX.walk(context, function(element, role, frame, display, viewport, hasFrame)
         if hasFrame and actionable(element, role) then add(element, frame, display) end
         if #targets >= hintLimit then return "stop" end
         if role ~= "AXWebArea" then return end
-        webViewport = webViewport or viewport
         local results = webResults(element, checkpoint)
         if not results then return end
         local parentClip = clipWebParents(element, viewport, checkpoint)
@@ -155,9 +152,6 @@ function M.scan(context, search, checkpoint)
         end
         return false -- The predicate already found the visible controls in this subtree.
     end, checkpoint)
-    if not search and webViewport and #targets < hintLimit and context.app:bundleID() == "com.apple.Safari" then
-        addSafariHints(context, webViewport, targets, hintLimit, checkpoint)
-    end
     return targets
 end
 

@@ -2,12 +2,8 @@
 Click mode (Cmd+Ctrl+Space, hints.lua) setup:
   * In System Settings > Privacy & Security > Accessibility, enable Hammerspoon.
     If macOS uses this shortcut for Emoji & Symbols, change that shortcut first.
-  * For Safari controls missing from Accessibility, enable Safari > Settings > Advanced >
-    Show features for web developers, then Developer > Allow JavaScript from Apple Events.
-    Approve Hammerspoon controlling Safari when prompted (Privacy & Security > Automation).
-    This lets apps authorized to control Safari run scripts on open pages.
   * Reload Hammerspoon with Ctrl+Option+Shift+R after installing the config.
-Without Safari automation, click mode still labels standard Accessibility controls.
+Click mode uses Accessibility only. Safari automation is not required.
 ]]
 local eventtap = require("hs.eventtap")
 local hotkey = require("hs.hotkey")
