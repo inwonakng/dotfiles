@@ -165,6 +165,21 @@ local function writeFrame(item, target, recovery, moveOnly)
     end
 end
 
+-- Only trust a smaller size after the in-place resize has settled. Keep the
+-- layout target intact so the next render doesn't retry the same resize.
+local function fitTile(request, actual)
+    local target, area = request.target, request.area
+    if not area then return end
+    local dx, dy = target.w - actual.w, target.h - actual.h
+    if dx < 0 or dy < 0 or (dx == 0 and dy == 0) then return end
+    -- Keep a scrolling preview against the visible edge of its column.
+    local x = target.x + math.floor(dx / 2)
+    if target.x < area.x then x = target.x + dx
+    elseif target.x + target.w > area.x + area.w then x = target.x end
+    local y = target.y + math.floor(dy / 2)
+    return { x = x, y = y, w = actual.w, h = actual.h }
+end
+
 -- One outstanding operation per window. Notifications never replenish the
 -- recovery budget. Rex can restore a stale frame after session.select returns.
 local function verify(item, request)
@@ -172,14 +187,21 @@ local function verify(item, request)
         if item.placement ~= request or item.window:id() ~= item.id then return end
         request.check = nil
         local actual = item.window:frame()
-        if not matches(item, request.target, actual) then
-            if request.corrected or not actual then
-                request.failed = true
-                log.wf("Frame for %d did not settle (observed %s)", item.id, tostring(actual))
-                return
+        if not matches(item, request.fitted or request.target, actual) then
+            if actual and not request.corrected then
+                request.corrected = true
+                writeFrame(item, request.target, true)
+            else
+                local fitted = actual and not item.floating and not request.fitted and fitTile(request, actual)
+                if not fitted then
+                    request.failed = true
+                    log.wf("Frame for %d did not settle (observed %s)", item.id, tostring(actual))
+                    return
+                end
+                request.fitted = fitted
+                if equal(fitted, actual) then return end
+                writeFrame(item, fitted, true, true)
             end
-            request.corrected = true
-            writeFrame(item, request.target, true)
         elseif final or not item.summoned or not request.area then
             return
         end
@@ -233,7 +255,7 @@ function Placement.windowMoved(item)
     if not request then return end
     local frame = item.window:frame()
     if not frame then return end
-    if matches(item, request.target, frame) then
+    if matches(item, request.fitted or request.target, frame) then
         request.failed = nil
         if request.check and not item.summoned then
             request.check:stop()
