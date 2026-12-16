@@ -96,7 +96,7 @@ async function setup(s) {
       gx += directions[key][0]
       gy += directions[key][1]
     }
-    const factor = 600 * (tap.currentModifiers().includes('shift') ? 2.25 : 1) / (gx && gy ? Math.SQRT2 : 1)
+    const factor = 450 * (tap.currentModifiers().includes('shift') ? 2.25 : 1) / (gx && gy ? Math.SQRT2 : 1)
     const [nextX, dx] = approach(vx, gx * factor, dt), [nextY, dy] = approach(vy, gy * factor, dt)
     vx = nextX
     vy = nextY
@@ -124,7 +124,7 @@ async function setup(s) {
     else if (repeated) {
       for (const page of pages) if (page.key === key && page.expires) page.expires = expires
     } else {
-      const distance = areas[selected].frame.h * (key === 'd' ? 0.25 : -0.25)
+      const distance = areas[selected].frame.h * (key === 'd' ? 0.18 : -0.18)
       pages.push({ key, distance, expires, started: time, delivered: 0, speed: distance / 0.08 })
     }
     if (!timer) {
