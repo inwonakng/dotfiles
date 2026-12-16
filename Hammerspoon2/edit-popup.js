@@ -1,0 +1,155 @@
+const rex = require('./rex')
+const { watch, unwatch, presses } = require('./input')
+const { notice } = require('./overlay')
+const { fs, pasteboard, eventtap } = hs
+let active
+
+function editable(e) {
+  return e && ['AXTextField', 'AXTextArea', 'AXComboBox'].includes(e.role) && e.subrole !== 'AXSecureTextField' &&
+    e.attributeValue('AXProtectedContent') !== true && e.attributeValue('AXEnabled') !== false &&
+    e.attributeValue('AXEditable') !== false && e.isAttributeSettable('AXSelectedTextRange') &&
+    (e.isAttributeSettable('AXValue') || e.isAttributeSettable('AXSelectedText') || e.attributeValue('AXEditable') === true)
+}
+
+function capture() {
+  if (eventtap.isSecureInputEnabled()) return
+  const win = hs.window.focusedWindow(), e = hs.ax.focusedElement(), app = win?.application
+  if (!app || !editable(e) || e.pid !== app.pid) return
+  const original = e.attributeValue('AXValue'), range = e.attributeValue('AXSelectedTextRange')
+  if (typeof original !== 'string' || !range) return
+  let { location, length } = range
+  // JS indices and AX ranges both count UTF-16 units. Reject partial surrogate pairs.
+  if (![location, length].every(n => Number.isInteger(n) && n >= 0) || location + length > original.length ||
+      [location, location + length].some(n => /[\uDC00-\uDFFF]/.test(original.charAt(n)))) return
+  const empty = original === '\n' && !location && !length && e.role === 'AXTextArea' &&
+    app.bundleID === 'com.apple.Safari' && e.attributeValue('AXDOMClassList')?.includes('ProseMirror')
+  if (!empty && !length) { location = 0; length = original.length }
+  return { win, e, app, original, range: { location, length }, before: original.slice(0, location),
+    initial: original.slice(location, location + length), after: original.slice(location + length) }
+}
+
+function valid(s) {
+  return active === s && !eventtap.isSecureInputEnabled() && s.e.pid === s.app.pid && editable(s.e) &&
+    s.e.attributeValue('AXValue') === s.original
+}
+function focused(s) {
+  return hs.window.focusedWindow()?.id === s.win.id && hs.application.frontmost()?.pid === s.app.pid &&
+    s.e.isEqualToElement(hs.ax.focusedElement())
+}
+function restoreClipboard(s) {
+  if (s.count != null && pasteboard.changeCount === s.count) {
+    if (!s.clipboard.length) pasteboard.clear()
+    else if (!pasteboard.writeItems(s.clipboard)) notice('Could not restore the clipboard')
+  }
+  s.count = undefined
+}
+function fail(s, message) {
+  if (active !== s) return
+  restoreClipboard(s)
+  active = undefined
+  const detail = message + (s.buffer ? `\nText retained at ${s.buffer}` : '')
+  console.warn(detail)
+  notice(detail, 6)
+}
+
+async function paste(s, edited) {
+  if (!valid(s)) throw new Error('Original input changed. Nothing pasted.')
+  s.win.focus()
+  s.e.setAttributeValue('AXFocused', true)
+  let interrupted = false
+  const guard = watch(presses, () => { interrupted = true }, true)
+  try {
+    const deadline = Date.now() + 1000
+    do {
+      await rex.sleep(0.05)
+      if (interrupted || !guard.isEnabled()) throw new Error('Focus restoration interrupted. Nothing pasted.')
+      if (focused(s)) break
+    } while (Date.now() < deadline)
+  } finally { unwatch(guard) }
+  if (!valid(s) || !focused(s)) throw new Error('Could not focus original input. Nothing pasted.')
+  if (s.range.length) {
+    s.e.setAttributeValue('AXSelectedTextRange', s.range)
+    const range = s.e.attributeValue('AXSelectedTextRange')
+    if (range?.location !== s.range.location || range.length !== s.range.length || !valid(s) || !focused(s)) {
+      throw new Error('Could not restore original selection. Nothing pasted.')
+    }
+  }
+  const expected = s.before + edited + s.after
+  if (expected === s.original) return
+  if (!edited) eventtap.keyStroke([], 'delete', s.app)
+  else {
+    const count = pasteboard.changeCount
+    s.clipboard = pasteboard.readItems()
+    if (!valid(s) || !focused(s) || pasteboard.changeCount !== count || !pasteboard.writeString(edited)) {
+      throw new Error('Input or clipboard unavailable. Nothing pasted.')
+    }
+    s.count = pasteboard.changeCount
+    eventtap.keyStroke(['cmd'], 'v', s.app)
+  }
+  const deadline = Date.now() + 1000
+  do {
+    await rex.sleep(0.05)
+    if (s.e.attributeValue('AXValue') === expected) return restoreClipboard(s)
+  } while (Date.now() < deadline)
+  throw new Error('Paste could not be confirmed; it will not be retried.')
+}
+
+async function launch(wm, s) {
+  const nvim = [fs.homeDirectory() + '/.local/bin', '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
+    .map(dir => dir + '/nvim').find(path => fs.isFile(path))
+  if (!nvim) throw new Error('Neovim was not found')
+  // These are Neovim and bash helpers, shared with the original Lua configuration.
+  const helpers = fs.pathToAbsolute(hs.appinfo.configDir) + '/../hammerspoon/'
+  const { stdout } = await hs.task.runAsync('/usr/bin/mktemp', ['-d', fs.tempDirectory() + '/hs-edit-popup.XXXXXX'])
+  const directory = stdout.trimEnd()
+  if (!directory || !fs.isDirectory(directory)) throw new Error('Cannot create private editor directory')
+  if (!valid(s) || !focused(s)) { fs.rmdir(directory); return }
+  if (!fs.write(directory + '/buffer.txt', s.initial)) throw new Error('Cannot write editor buffer')
+  s.buffer = directory + '/buffer.txt'
+  const popup = { directory, command: ['/bin/bash', helpers + 'edit-popup.sh', nvim, helpers + 'edit-popup-nvim.lua', directory] }
+  let result, refocus
+  try {
+    await rex.openPopup(wm, popup)
+    while (!result) {
+      result = fs.read(directory + '/result')
+      if (!rex.showing(popup) || !hs.window.forID(popup.window.id) || (!result && popup.exited)) result = 'cancel\n'
+      if (!result) await rex.sleep(0.15)
+    }
+    const win = hs.window.focusedWindow()
+    refocus = !win || win.id === popup.window.id
+  } finally { await rex.closePopup(wm, popup) }
+  if (result === 'apply\n') {
+    const edited = fs.read(s.buffer)
+    if (edited == null) throw new Error('Cannot read edited text')
+    await paste(s, edited)
+  } else if (result === 'cancel\n') {
+    if (refocus && valid(s)) { s.win.focus(); s.e.setAttributeValue('AXFocused', true) }
+  } else throw new Error('Neovim did not exit successfully. Nothing pasted.')
+  for (const name of ['buffer.txt', 'ready', 'apply', 'result', 'result.tmp']) {
+    if (fs.exists(directory + '/' + name)) fs.deletePath(directory + '/' + name)
+  }
+  fs.rmdir(directory)
+}
+
+function start(wm) {
+  let swallowed = false
+  const tap = watch(['keyDown', 'keyUp'], (event, type) => {
+    if (event.keyCode !== hs.keycodes.map.o) return false
+    if (type === 'keyUp') { const held = swallowed; swallowed = false; return held }
+    if (swallowed) return true
+    const flags = event.flags
+    if (active || !flags.includes('ctrl') || flags.some(f => ['cmd', 'alt', 'shift', 'fn'].includes(f))) return false
+    let s
+    try { s = capture() } catch (error) { console.warn(String(error)) }
+    if (!s) return false
+    active = s
+    swallowed = true
+    hs.timer.doAfter(0, () => launch(wm, s).then(() => { active = undefined }, error => fail(s, String(error))))
+    return true
+  })
+  return { stop() {
+    unwatch(tap)
+    if (active) fail(active, 'Hammerspoon stopped; automatic paste-back cancelled.')
+  } }
+}
+module.exports = { start }

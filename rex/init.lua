@@ -81,7 +81,7 @@ leader("shift+v", "edit_scrollback")
 -- The Mac owns the floating windows, even when the current pane is remote.
 for key, target in pairs{ a = "agents", q = "scratch", c = "chat" } do
   local name = "summon_" .. target
-  local url = "hammerspoon://rex-summon?target=" .. target
+  local url = "hammerspoon2://rex-summon?target=" .. target
   rex.action{
     name = name, title = "Summon Rex Window: " .. target, category = "Dotfiles",
     run = function()
