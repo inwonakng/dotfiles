@@ -1,5 +1,8 @@
 -- Fixed layout symbols, independent of the workspace's moving window geometry.
+require("hs.caffeinate")
 require("hs.canvas")
+require("hs.screen")
+require("hs.timer")
 require("hs.menubar")
 require("hs.json")
 local Indicator = {}
@@ -29,11 +32,23 @@ local function layoutIcon(mode)
 end
 
 function Indicator.new()
-    return setmetatable({
+    local self = setmetatable({
         menu = assert(hs.menubar.new(false, "rift-workspace-layout")),
         icons = { traditional = layoutIcon("traditional"), scrolling = layoutIcon("scrolling") },
         displays = {},
     }, Indicator)
+    -- Let macOS finish rebuilding the menu bar before repainting the latest labels.
+    self.redraw = hs.timer.delayed.new(0.3, function()
+        self.signature = nil
+        self:update(self.displays)
+    end)
+    self.screenWatcher = hs.screen.watcher.new(function() self.redraw:start() end):start()
+    self.wakeWatcher = hs.caffeinate.watcher.new(function(event)
+        if event == hs.caffeinate.watcher.systemDidWake or event == hs.caffeinate.watcher.screensDidWake then
+            self.redraw:start()
+        end
+    end):start()
+    return self
 end
 
 function Indicator:clear()
@@ -45,7 +60,7 @@ end
 function Indicator:update(displays)
     if #displays == 0 then self:clear(); return end
     local signature = hs.json.encode(displays)
-    if signature == self.signature then return end
+    if signature == self.signature and self.menu:isInMenuBar() then return end
     local canvas = assert(hs.canvas.new({ x = 0, y = 0, w = 1, h = 18 }))
     local x, tooltip = 0, {}
     local function text(value, size, width)
@@ -93,6 +108,9 @@ function Indicator:status()
 end
 
 function Indicator:delete()
+    self.screenWatcher:stop()
+    self.wakeWatcher:stop()
+    self.redraw:stop()
     self.menu:delete()
 end
 
