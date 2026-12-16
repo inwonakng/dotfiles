@@ -148,7 +148,10 @@ local function writeFrame(item, target, recovery, moveOnly)
     if not target.w or moveOnly then
         item.window:setTopLeft({ x = target.x, y = target.y })
     elseif recovery and not item.summoned then
-        item.window:setFrameWithWorkarounds(target, 0)
+        -- setFrameWithWorkarounds can keep both dimensions of its inset
+        -- frame when the app clamps just one. Retry the requested size in place.
+        item.window:setTopLeft({ x = target.x, y = target.y })
+        item.window:setSize({ w = target.w, h = target.h })
     else
         item.window:setFrame(target, 0)
         if item.popupSize and not item.zoom then
