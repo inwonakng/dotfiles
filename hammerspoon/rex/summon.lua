@@ -12,6 +12,20 @@ local function matches(title, label)
     return title == label or title:sub(-#label - 3) == " - " .. label
 end
 
+-- A reload can leave both a tile and a summoned window on the same session.
+-- Only the native window we owned before the reload is eligible for recovery.
+function M.restoreTarget(win, saved)
+    local app = win:application()
+    if not app or app:bundleID() ~= appID or app:pid() ~= saved.pid or win:id() ~= saved.id then return end
+    local target, title = saved.target, win:title() or ""
+    if type(target) ~= "string" then return end
+    local variant = target == "agents" and (title:match("^agents%-.+") or title:match(" %- agents%-.+"))
+    if matches(title, target) or variant then
+        remembered[target] = saved.id
+        return target
+    end
+end
+
 local function findWindow(app, target, sessions, floatingPids)
     local found, openSession, fallback
     local pid = app:pid()

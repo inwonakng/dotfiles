@@ -1,6 +1,7 @@
 local Desktop = require("wm.desktop")
 local Placement = require("wm.placement")
 local rules = require("wm.rules")
+local Rex = require("rex.summon")
 require("hs.fs") -- Rex looks up pi-console from a coroutine.
 local jobs = require("window-jobs")
 local Indicator = require("rift.indicator")
@@ -10,6 +11,9 @@ local M = {}
 local desktop, windows, keys
 local filter, refresh, screenWatcher, indicator, picker
 local resolving, guard
+local pending = {}
+local savedKey = "localWM.rexSummons"
+local saved = {}
 local debugging = false
 
 local function matchRules(bundle, app, title)
@@ -96,6 +100,17 @@ local function track(win, summoned)
     local item = { id = id, window = win, bundle = bundle, appName = app:name(), pid = app:pid(),
         original = win:frame(), floating = summoned or rule.floating, rule = rule }
     windows[id] = item
+    local record = saved[tostring(id)]
+    if not summoned and record then
+        saved[tostring(id)] = nil
+        local target = Rex.restoreTarget(win, record)
+        if target then
+            item.floating, item.summoned, item.popupSize = true, target, record.popupSize
+            local space = desktop.spaces[record.workspace]
+            if space then space:add(item, false) end
+            return item
+        end
+    end
     if not summoned then
         local space = desktop.spaces[rule.workspace]
         if not space then
@@ -308,7 +323,7 @@ local function bindKeys()
     end)
     bind(shift, "f", function(space, item)
         if not item then return end
-        item.summoned = nil
+        item.summoned, item.popupSize = nil, nil
         space:toggleFloat(item)
         selectItem(item)
     end)
@@ -333,8 +348,8 @@ local function park(item)
     if restore then selectItem(space.recent[1]) else render() end
 end
 
-local function summon(target, resolve, popupSize, uninterrupted)
-    local origin, space = focused(), current()
+local function summon(target, resolve, popupSize, uninterrupted, origin, space)
+    if current() ~= space or focused() ~= origin then return end
     local floats = {}
     for id, item in pairs(windows) do
         if item.floating then floats[id] = item.pid end
@@ -352,7 +367,7 @@ local function summon(target, resolve, popupSize, uninterrupted)
         item.awaitingFilter = true
     end
     assert(item and item.floating and item.pid == win:application():pid(), "Rex float unavailable")
-    item.summoned, item.popupSize, item.zoom = true, popupSize, nil
+    item.summoned, item.popupSize, item.zoom = target, popupSize, nil
     space:add(item, true)
     selectItem(item)
     local function ensureFocus()
@@ -366,10 +381,19 @@ local function summon(target, resolve, popupSize, uninterrupted)
     end
     if not ensureFocus() then return end
     if configure then configure(ensureFocus) end
+    if configure and windows[id] == item and item.workspace == space and item.summoned == target then
+        Placement.verifySummon(item)
+    end
     return win
 end
 
 function M.summon(target, resolve, popupSize, finished)
+    if pending[target] then
+        if finished then finished("Rex summon already in progress") end
+        return
+    end
+    local origin, space = focused(), current()
+    pending[target] = true
     jobs.enqueue(function()
         local interrupted = false
         local types = hs.eventtap.event.types
@@ -378,8 +402,9 @@ function M.summon(target, resolve, popupSize, finished)
         resolving = true
         local ok, result = pcall(function()
             assert(guard:isEnabled(), "Cannot monitor input")
-            return summon(target, resolve, popupSize, function() return not interrupted end)
+            return summon(target, resolve, popupSize, function() return not interrupted end, origin, space)
         end)
+        pending[target] = nil
         resolving = false
         guard:stop()
         guard = nil
@@ -404,6 +429,7 @@ end
 function M.start()
     assert(#hs.application.applicationsForBundleID("git.acsandmann.rift") == 0, "Stop Rift before starting wm")
     desktop, windows, keys = Desktop.new(), {}, {}
+    saved = hs.settings.get(savedKey) or {}
     for index, rule in ipairs(rules) do
         local message = "Invalid wm/rules.lua entry " .. index
         assert(rule.app or rule.bundle or rule.title, message)
@@ -439,6 +465,7 @@ end
 
 function M.stop()
     if not desktop then return end
+    pending = {}
     if guard then guard:stop() end
     jobs.stop()
     if screenWatcher then screenWatcher:stop() end
@@ -447,10 +474,18 @@ function M.stop()
     for _, key in ipairs(keys) do key:delete() end
     if picker then picker:stop() end
     if indicator then indicator:delete() end
+    -- Keep only the Rex identities, not a snapshot of the tiled layout. A
+    -- missing workspace means the window was parked when Hammerspoon quit.
+    local records = {}
     for _, item in pairs(windows) do
+        if item.summoned then
+            records[tostring(item.id)] = { id = item.id, pid = item.pid, target = item.summoned,
+                workspace = item.workspace and item.workspace.name, popupSize = item.popupSize }
+        end
         local ok, err = pcall(Placement.release, item)
         if not ok then log.w(tostring(err)) end
     end
+    hs.settings.set(savedKey, records)
     desktop = nil
 end
 

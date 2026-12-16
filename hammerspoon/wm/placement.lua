@@ -78,8 +78,13 @@ local function floatFrame(item, area)
         y = math.max(area.y, math.min(y, area.y + area.h - h)), w = w, h = h }
 end
 
+local function cancelCheck(item)
+    if item.check then item.check:stop(); item.check = nil end
+end
+
 local function place(item, frame)
     if equal(item.placed, frame) then return end
+    cancelCheck(item)
     if frame.w then
         item.window:setFrame(frame, 0)
         if item.popupSize and not item.zoom then
@@ -94,6 +99,33 @@ local function place(item, frame)
         item.window:setTopLeft(frame)
     end
     item.placed = frame
+    return true
+end
+
+-- Rex can restore its initial frame after the first AX write, even after
+-- session.select returns. Check this placement only, never a later move.
+function Placement.verifySummon(item)
+    cancelCheck(item)
+    local target = item.placed
+    if not target or not target.w or item.zoom then return end
+    local delays = { 0.06, 0.16, 0.35 }
+    local function check(attempt)
+        item.check = nil
+        if item.placed ~= target or not item.summoned or item.window:id() ~= item.id then return end
+        local actual = item.window:frame()
+        if not actual then return end
+        local centered = math.abs(actual.x + actual.w / 2 - target.x - target.w / 2) <= 1
+            and math.abs(actual.y + actual.h / 2 - target.y - target.h / 2) <= 1
+        -- The edit popup can be taller than requested due to Rex's minimum size.
+        if not centered or (not item.popupSize and (actual.w ~= target.w or actual.h ~= target.h)) then
+            item.placed = nil
+            place(item, target)
+        end
+        if delays[attempt] then
+            item.check = hs.timer.doAfter(delays[attempt], function() check(attempt + 1) end)
+        end
+    end
+    check(1)
 end
 
 function Placement.apply(desktop, windows)
@@ -120,11 +152,14 @@ function Placement.apply(desktop, windows)
     for _, item in pairs(windows) do
         if not visible[item] then place(item, corner) end
     end
-    for item, frame in pairs(visible) do place(item, frame) end
+    for item, frame in pairs(visible) do
+        if place(item, frame) and item.summoned then Placement.verifySummon(item) end
+    end
     for space in pairs(folded) do stackPreviews(space, visible) end
 end
 
 function Placement.release(item)
+    cancelCheck(item)
     if item.placed and item.window:id() and not item.window:isFullScreen() then
         item.window:setFrameInScreenBounds(item.original, 0)
     end
