@@ -1,6 +1,11 @@
 -- Keep AX writes out of the workspace model. A parked window is still a
 -- normal macOS window: no minimization, Space switches or app-wide hiding.
 local Placement = {}
+local log = hs.logger.new("wm.place", "info")
+
+function Placement.debug(enabled)
+    log.setLogLevel(enabled and "debug" or "info")
+end
 
 local function equal(a, b)
     return a and a.x == b.x and a.y == b.y and a.w == b.w and a.h == b.h
@@ -15,37 +20,9 @@ local function overlapsOther(frame, display, displays)
     return false
 end
 
--- macOS cannot clip a window at a shared edge. Slide it back onto its
--- display, behind the nearer columns. Raise only if the order is wrong.
-local function stackPreviews(space, visible)
-    local anchor = space:latest(false)
-    local center
-    for i, column in ipairs(space.columns) do
-        if column == anchor.column then center = i; break end
-    end
-    local rank, layers = {}, {}
-    for i, column in ipairs(space.columns) do
-        local depth = math.abs(i - center)
-        for _, item in ipairs(column) do
-            if visible[item] then
-                rank[item.id] = depth
-                layers[depth] = layers[depth] or {}
-                table.insert(layers[depth], item)
-            end
-        end
-    end
-    local front = space.recent[1]
-    if front.floating then
-        layers[-1] = {}
-        for _, item in ipairs(space.recent) do
-            if item.floating then
-                rank[item.id] = -1
-                table.insert(layers[-1], item)
-            end
-        end
-    end
-    -- Start at the deepest misplaced window, not the deepest visible one.
-    -- Raising a correctly stacked Rex tile can steal focus from its float.
+-- Start at the deepest misplaced window, not the deepest visible one.
+-- Raising a correctly stacked Rex tile can steal focus from its float.
+local function inversions(rank)
     local deepest, buried, repair = -1, {}, nil
     for _, id in ipairs(hs.window._orderedwinids()) do
         local depth = rank[id]
@@ -57,19 +34,75 @@ local function stackPreviews(space, visible)
             deepest = math.max(deepest, depth)
         end
     end
-    if not repair then return end
+    return repair, buried
+end
+
+-- On shared edges macOS cannot clip previews, so nearer columns cover
+-- farther ones. Elsewhere only the float/tile boundary matters.
+local function stack(display, visible, folded, raised)
+    local space = display.space
+    local front = space.recent[1]
+    if not front or not (folded or front.floating) then display.refused = nil; return end
+    local anchor = space:latest(false)
+    if not anchor then display.refused = nil; return end
+    local center
+    for i, column in ipairs(space.columns) do
+        if column == anchor.column then center = i; break end
+    end
+    local rank, layers = {}, {}
+    for i, column in ipairs(space.columns) do
+        local depth = folded and math.abs(i - center) or 0
+        for _, item in ipairs(column) do
+            if visible[item] then
+                rank[item.id] = depth
+                layers[depth] = layers[depth] or {}
+                table.insert(layers[depth], item)
+            end
+        end
+    end
+    if front.floating then
+        layers[-1] = {}
+        for _, item in ipairs(space.recent) do
+            if item.floating then
+                rank[item.id] = -1
+                table.insert(layers[-1], item)
+            end
+        end
+    end
+    local repair, buried = inversions(rank)
+    if not repair then display.refused = nil; return end
+    local function raise(item)
+        log.df("Raise %d for stack on %s", item.id, space.name)
+        raised[item] = true
+        item.window:raise()
+    end
     -- Peers at the repair depth can stay put. Nearer layers must go back on top.
+    local plan = {}
     for level = repair, -1, -1 do
         local layer = layers[level] or {}
         for i = #layer, 1, -1 do
             local item = layer[i]
-            if item ~= front and (level < repair or buried[item.id]) then item.window:raise() end
+            if item ~= front and (level < repair or buried[item.id]) then table.insert(plan, item) end
         end
     end
+    local refused = display.refused
+    if refused and refused.front == front and #refused == #plan then
+        local same = true
+        for i, item in ipairs(plan) do if refused[i] ~= item then same = false; break end end
+        if same then return end
+    end
+    for _, item in ipairs(plan) do raise(item) end
     -- macOS can raise a different app's window behind the active window.
     for _, id in ipairs(hs.window._orderedwinids()) do
-        if id == front.id then return end
-        if rank[id] then front.window:raise(); return end
+        if id == front.id then break end
+        if rank[id] then raise(front); break end
+    end
+    display.refused = nil
+    local remaining, misplaced = inversions(rank)
+    if remaining then
+        log.wf("Stack on %s still out of order at %d", space.name, next(misplaced))
+        plan.front = front
+        display.refused = plan
     end
 end
 
@@ -95,77 +128,112 @@ local function floatFrame(item, area)
         y = math.max(area.y, math.min(y, area.y + area.h - h)), w = w, h = h }
 end
 
-local function cancelCheck(item)
-    if item.check then item.check:stop(); item.check = nil end
+function Placement.invalidate(item)
+    local request = item.placement
+    if request and request.check then request.check:stop() end
+    item.placement = nil
+end
+
+local function matches(item, target, actual)
+    if not actual then return false end
+    -- macOS may clamp the title bar vertically when parking offscreen.
+    if not target.w then return actual.x == target.x end
+    if item.popupSize and not item.zoom then
+        -- Rex can enforce a larger minimum size for the editor popup.
+        return actual.w >= target.w and actual.h >= target.h
+            and math.abs(actual.x + actual.w / 2 - target.x - target.w / 2) <= 1
+            and math.abs(actual.y + actual.h / 2 - target.y - target.h / 2) <= 1
+    end
+    return equal(target, actual)
+end
+
+local function writeFrame(item, target, recovery)
+    log.df("%s %d at %.1f,%.1f", recovery and "Correct" or target.w and "Place" or "Park",
+        item.id, target.x, target.y)
+    if not target.w then
+        item.window:setTopLeft(target)
+    elseif recovery and not item.summoned then
+        item.window:setFrameWithWorkarounds(target, 0)
+    else
+        item.window:setFrame(target, 0)
+        if item.popupSize and not item.zoom then
+            local actual = item.window:size()
+            if actual.h ~= target.h or actual.w ~= target.w then
+                item.window:setTopLeft({ x = target.x + (target.w - actual.w) / 2,
+                    y = target.y + (target.h - actual.h) / 2 })
+            end
+        end
+    end
+end
+
+-- One outstanding operation per window. Notifications never replenish the
+-- recovery budget. Rex can restore a stale frame after session.select returns.
+local function verify(item, request)
+    local function check(final)
+        if item.placement ~= request or item.window:id() ~= item.id then return end
+        request.check = nil
+        local actual = item.window:frame()
+        if not matches(item, request.target, actual) then
+            if request.corrected or not actual then
+                request.failed = true
+                log.wf("Frame for %d did not settle (observed %s)", item.id, tostring(actual))
+                return
+            end
+            request.corrected = true
+            writeFrame(item, request.target, true)
+        elseif final or not item.summoned or not request.area then
+            return
+        end
+        -- Check the result once, even when the late Rex restore was the
+        -- first mismatch. A matching observation never triggers a write.
+        local lateRestore = not final and item.summoned and request.area
+        request.check = hs.timer.doAfter(lateRestore and 0.45 or 0.1, function() check(true) end)
+    end
+    request.check = hs.timer.doAfter(0.1, function() check(false) end)
+end
+
+local function place(item, frame, area, recheck)
+    local previous = item.placement
+    if not recheck and previous and equal(previous.target, frame) then
+        previous.area = area
+        return
+    end
+    Placement.invalidate(item)
+    local request = { target = frame, area = area }
+    item.placement = request
+    if not matches(item, frame, item.window:frame()) then
+        writeFrame(item, frame, false)
+    elseif not item.summoned or not area then
+        return
+    end
+    verify(item, request)
+end
+
+function Placement.verify(item)
+    local request = item.placement
+    if request and request.area and not item.zoom then place(item, request.target, request.area, true) end
 end
 
 function Placement.windowMoved(item)
-    if not item.floating or item.summoned or item.zoom or item.check or not item.placedArea then return end
+    local request = item.placement
+    if not request then return end
     local frame = item.window:frame()
-    if frame and not equal(item.placed, frame) then
-        item.floatFrame, item.floatArea = frame, item.placedArea
-        item.placed = frame
-    end
-end
-
-local function place(item, frame, area)
-    local previous, previousArea = item.placed, item.placedArea
-    item.placedArea = area
-    if equal(previous, frame) then return end
-    cancelCheck(item)
-    if frame.w then
-        item.window:setFrame(frame, 0)
-        if item.popupSize and not item.zoom then
-            -- Rex may enforce a taller minimum height for the edit popup.
-            local actual = item.window:size()
-            if actual.h ~= frame.h or actual.w ~= frame.w then
-                item.window:setTopLeft({ x = frame.x + (frame.w - actual.w) / 2,
-                    y = frame.y + (frame.h - actual.h) / 2 })
-            end
+    if not frame then return end
+    if matches(item, request.target, frame) then
+        request.failed = nil
+        if request.check and not item.summoned then
+            request.check:stop()
+            request.check = nil
         end
-    else
-        item.window:setTopLeft(frame)
+    elseif request.check then
+        return -- Intermediate AX notification. The outstanding check reads the final frame.
+    elseif item.floating and not item.summoned and not item.zoom and request.area then
+        item.floatFrame, item.floatArea = frame, request.area
+        request.target, request.failed = frame, nil
+    elseif not request.failed then
+        -- An external move is a new observation, not a new layout command.
+        verify(item, request)
     end
-    item.placed = frame
-    if area and not item.summoned and (previousArea ~= area or not previous
-        or previous.w ~= frame.w or previous.h ~= frame.h) then
-        -- macOS can constrain a resize to the old screen. Retry once after the move.
-        item.check = hs.timer.doAfter(0.1, function()
-            item.check = nil
-            if item.placed ~= frame or item.window:id() ~= item.id then return end
-            local actual = item.window:frame()
-            if actual and not equal(actual, frame) then
-                item.window:setFrameWithWorkarounds(frame, 0)
-            end
-        end)
-    end
-    return true
-end
-
--- Rex can restore its initial frame after the first AX write, even after
--- session.select returns. Check this placement only, never a later move.
-function Placement.verifySummon(item)
-    cancelCheck(item)
-    local target = item.placed
-    if not target or not target.w or item.zoom then return end
-    local delays = { 0.06, 0.16, 0.35 }
-    local function check(attempt)
-        item.check = nil
-        if item.placed ~= target or not item.summoned or item.window:id() ~= item.id then return end
-        local actual = item.window:frame()
-        if not actual then return end
-        local centered = math.abs(actual.x + actual.w / 2 - target.x - target.w / 2) <= 1
-            and math.abs(actual.y + actual.h / 2 - target.y - target.h / 2) <= 1
-        -- The edit popup can be taller than requested due to Rex's minimum size.
-        if not centered or (not item.popupSize and (actual.w ~= target.w or actual.h ~= target.h)) then
-            item.placed = nil
-            place(item, target, item.placedArea)
-        end
-        if delays[attempt] then
-            item.check = hs.timer.doAfter(delays[attempt], function() check(attempt + 1) end)
-        end
-    end
-    check(1)
 end
 
 function Placement.apply(desktop, windows)
@@ -194,14 +262,18 @@ function Placement.apply(desktop, windows)
     end
     for item, frame in pairs(visible) do
         local display = desktop:displayFor(item.workspace)
-        if place(item, frame, display.area) and item.summoned then Placement.verifySummon(item) end
+        place(item, frame, display.area)
     end
-    for space in pairs(folded) do stackPreviews(space, visible) end
+    local raised = {}
+    for _, display in ipairs(desktop.displays) do stack(display, visible, folded[display.space], raised) end
+    return raised
 end
 
 function Placement.release(item)
-    cancelCheck(item)
-    if item.placed and item.window:id() and not item.window:isFullScreen() then
+    local request = item.placement
+    Placement.invalidate(item)
+    if request and item.window:id() and not item.window:isFullScreen() then
+        log.df("Release %d", item.id)
         item.window:setFrameInScreenBounds(item.original, 0)
     end
 end

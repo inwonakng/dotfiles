@@ -52,8 +52,75 @@ local function saveLayout()
     hs.settings.set(layoutKey, Layout.capture(desktop))
 end
 
-local function render()
-    Placement.apply(desktop, windows)
+-- A selection is a request, not a stream of focus commands. Keep its identity
+-- through Rex/Safari's delayed same-app fallback, but yield to new input.
+local activation, layoutChanged
+local function cancelActivation()
+    if not activation then return end
+    activation.input:stop()
+    if activation.check then activation.check:stop() end
+    activation = nil
+end
+
+local function observeFocus(observed)
+    if not activation then return observed end
+    local target = activation.target
+    if windows[target.id] ~= target or current().recent[1] ~= target or not activation.input:isEnabled()
+        or (observed and observed.pid ~= target.pid and not activation.raised[observed]) then
+        cancelActivation()
+        return observed
+    end
+    -- Both confirmations and intermediate raises belong to this request.
+    -- Neither should update workspace history or initiate another render.
+    return nil
+end
+
+local function expectFocus(target, raised)
+    local types = hs.eventtap.event.types
+    local request = { target = target, raised = raised }
+    request.input = hs.eventtap.new({ types.keyDown, types.leftMouseDown, types.rightMouseDown,
+        types.otherMouseDown }, function()
+        if activation == request then
+            cancelActivation()
+            refresh:start()
+        end
+        return false
+    end):start()
+    if not request.input:isEnabled() then request.input:stop(); return end
+    activation = request
+    return request
+end
+
+local function settleFocus(request)
+    if not request or activation ~= request then return end
+    local target = request.target
+    local function check(final)
+        if activation ~= request then return end
+        local observed = focused()
+        observeFocus(observed)
+        if activation ~= request then refresh:start(); return end
+        -- One correction for a confirmed same-app fallback, even if it
+        -- arrives late. A filter notification never renews this budget.
+        if not request.corrected and observed and observed ~= target and observed.pid == target.pid then
+            request.corrected = true
+            log.df("Restore focus %d after fallback to %d", target.id, observed.id)
+            target.window:becomeMain()
+            target.window:raise()
+        elseif final then
+            cancelActivation()
+            if target ~= observed then
+                log.wf("Focus %d did not settle (observed %s)", target.id, observed and observed.id or "none")
+                refresh:start()
+            end
+            return
+        end
+        request.check = hs.timer.doAfter(final and 0.1 or 0.2, function() check(true) end)
+    end
+    request.check = hs.timer.doAfter(0.1, function() check(false) end)
+end
+
+local function render(selecting)
+    local raised = Placement.apply(desktop, windows)
     if checkpoint then checkpoint:start() end
     if debugging then
         local focus, tile = current().recent[1], current():latest(false)
@@ -65,91 +132,40 @@ local function render()
         labels[i] = { name = display.name, workspace = display.space.name, mode = "scrolling" }
     end
     indicator:update(labels)
-end
-
--- Rex and Safari can restore their old main window after briefly focusing
--- the requested one. Keep that fallback out of workspace and focus history.
-local activation
-local function cancelActivation()
-    if not activation then return end
-    activation.input:stop()
-    if activation.check then activation.check:stop() end
-    activation = nil
-end
-
-local function expectFocus(item)
-    cancelActivation()
-    if not item then return end
-    local types = hs.eventtap.event.types
-    local input = hs.eventtap.new({ types.keyDown, types.leftMouseDown, types.rightMouseDown,
-        types.otherMouseDown }, function()
-        cancelActivation()
-        return false
-    end):start()
-    if not input:isEnabled() then input:stop(); return end
-    activation = { target = item, input = input }
-end
-
-local function resolveFocus(observed)
-    if not activation then return observed end
-    local target = activation.target
-    if windows[target.id] ~= target or current().recent[1] ~= target or not activation.input:isEnabled()
-        or (observed and observed.pid ~= target.pid) then
-        cancelActivation()
-        return observed
+    local target = current().recent[1]
+    if activation then
+        for item in pairs(raised) do activation.raised[item] = true end
+    elseif not selecting and next(raised) and target then
+        settleFocus(expectFocus(target, raised))
     end
-    if not observed then return nil end
-    return target
+    return raised
 end
 
-local function verifyActivation()
-    if not activation then return end
-    -- Rendering and activating can consume most of 300 ms. Start the settling
-    -- window here, and check independently of delayed window-filter events.
-    local deadline = hs.timer.absoluteTime() + 3e8
-    activation.check = hs.timer.doEvery(0.05, function()
-        local observed = focused()
-        local target = resolveFocus(observed)
-        if hs.timer.absoluteTime() >= deadline then
-            cancelActivation()
-            if target ~= observed then refresh:start() end
-        elseif target ~= observed then
-            -- Reactivating the app can repeat the bounce.
-            target.window:becomeMain()
-            target.window:raise()
-        end
-    end)
-end
-
-local function activate(item)
+local function selectItem(item)
+    cancelActivation()
+    if item then
+        desktop:show(item.workspace)
+        item.workspace:select(item)
+    end
+    local raised = render(true)
     if not item then
         -- An empty workspace must not send keystrokes to a parked window.
         hs.focus()
         return
     end
+    local observed = focused()
+    if observed == item and not next(raised) then return end
     local win = item.window
     local app = win:application()
     if not app then return end
-    if item.floating then
-        for i = #item.workspace.recent, 2, -1 do
-            local other = item.workspace.recent[i]
-            if other.floating then other.window:raise() end
-        end
+    local request = expectFocus(item, raised)
+    if observed ~= item then
+        log.df("Select window %d", item.id)
+        win:becomeMain()
+        if not observed or observed.pid ~= item.pid then app:setFrontmost(false) end
+        if not raised[item] then win:raise() end
     end
-    win:becomeMain()
-    app:setFrontmost(false)
-    win:raise()
-end
-
-local function selectItem(item)
-    expectFocus(item)
-    if item then
-        desktop:show(item.workspace)
-        item.workspace:select(item)
-    end
-    render()
-    activate(item)
-    verifyActivation()
+    settleFocus(request)
 end
 
 local function switch(space, follow)
@@ -199,14 +215,16 @@ end
 
 -- Coalesce filter callbacks. Read actual focus once, rather than replaying
 -- intermediate AX focus notifications after a shortcut has already finished.
-local function reconcile()
+local function reconcile(force)
     local present = {}
+    local changed = force or layoutChanged
+    layoutChanged = false
     local before = current().recent[1]
     for _, win in ipairs(filter:getWindows()) do
         local id = win:id()
         if id then
             present[id] = true
-            if not windows[id] then track(win, false) end
+            if not windows[id] and track(win, false) then changed = true end
             if windows[id] then windows[id].awaitingFilter = nil end
         end
     end
@@ -215,36 +233,45 @@ local function reconcile()
         if not present[id] and not (item.awaitingFilter and item.window:isVisible()) then
             if item.workspace then item.workspace:remove(item) end
             windows[id] = nil
+            changed = true
             if layout.windows then layout.windows[tostring(id)] = nil end
             Placement.release(item)
         end
     end
-    local item = resolveFocus(focused())
+    local item = observeFocus(focused())
     if before and not windows[before.id] and current().recent[1] then
         selectItem(current().recent[1])
         return
     end
-    if item then
+    if item and item ~= current().recent[1] then
+        changed = true
         -- A native app switch can reveal a parked window too.
         if not item.workspace then current():add(item, true) end
         desktop:show(item.workspace)
         item.workspace:select(item)
     end
-    render()
+    if changed then render() end
 end
 
-local function updateScreens()
-    cancelActivation()
-    local screens = {}
+local function updateScreens(force)
+    local screens, known = {}, {}
+    for _, display in ipairs(desktop.displays) do known[display.id] = display end
+    local changed = force
     for _, screen in ipairs(hs.screen.allScreens()) do
-        table.insert(screens, { id = screen:getUUID(), name = screen:name(),
-            area = screen:frame(), full = screen:fullFrame() })
+        local display = { id = screen:getUUID(), name = screen:name(),
+            area = screen:frame(), full = screen:fullFrame() }
+        local old = known[display.id]
+        if not old or old.name ~= display.name or old.area ~= display.area or old.full ~= display.full then
+            changed = true
+        end
+        table.insert(screens, display)
     end
-    if #screens == 0 then return end
+    if #screens == 0 or (not changed and #screens == #desktop.displays) then return end
+    cancelActivation()
     desktop:update(screens, hs.screen.mainScreen():getUUID())
-    for _, item in pairs(windows) do item.placed = nil end
+    for _, item in pairs(windows) do Placement.invalidate(item) end
     if picker then picker:cancel("screen-changed") end
-    if filter then reconcile() end
+    if filter then reconcile(true) end
 end
 
 -- Titles can arrive after the AX window. Only apply changed properties so
@@ -261,18 +288,21 @@ local function titleChanged(win)
     if space ~= item.workspace or item.floating ~= (item.column == nil) then
         item.zoom = nil
         space:add(item, focused() == item)
+        layoutChanged = true
         refresh:start()
     end
 end
 
 function M.debug(enabled)
     debugging = enabled == true
+    log.setLogLevel(debugging and "debug" or "info")
+    Placement.debug(debugging)
     return debugging
 end
 
 function M.reconcile()
     -- Invalidate cached placements as well as re-reading membership and screens.
-    updateScreens()
+    updateScreens(true)
 end
 
 function M.inspect()
@@ -312,7 +342,7 @@ function M.status()
         end
     end
     for id, item in pairs(windows) do
-        if item.placed and not item.placed.w then table.insert(state.parked, id) end
+        if item.placement and not item.placement.target.w then table.insert(state.parked, id) end
     end
     table.sort(state.parked)
     return state
@@ -458,7 +488,7 @@ local function summon(target, resolve, popupSize, uninterrupted, origin, space)
     if not ensureFocus() then return end
     if configure then configure(ensureFocus) end
     if configure and windows[id] == item and item.workspace == space and item.summoned == target then
-        Placement.verifySummon(item)
+        Placement.verify(item)
     end
     return win
 end
@@ -535,7 +565,7 @@ function M.start()
         if item then Placement.windowMoved(item) end
     end)
     screenWatcher = hs.screen.watcher.new(updateScreens):start()
-    reconcile()
+    reconcile(true)
     -- A config reload can tear down Lua before the shutdown callback completes.
     checkpoint = hs.timer.delayed.new(0.1, saveLayout)
     checkpoint:start()
