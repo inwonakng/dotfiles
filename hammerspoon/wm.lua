@@ -67,13 +67,13 @@ local function render()
     indicator:update(labels)
 end
 
--- Safari can briefly focus the requested window, then restore its old main
--- window when app activation finishes. Keep that fallback out of focus history.
+-- Rex and Safari can restore their old main window after briefly focusing
+-- the requested one. Keep that fallback out of workspace and focus history.
 local activation
 local function cancelActivation()
     if not activation then return end
     activation.input:stop()
-    activation.timeout:stop()
+    if activation.check then activation.check:stop() end
     activation = nil
 end
 
@@ -87,8 +87,7 @@ local function expectFocus(item)
         return false
     end):start()
     if not input:isEnabled() then input:stop(); return end
-    activation = { target = item, input = input, retries = 2,
-        timeout = hs.timer.doAfter(0.3, cancelActivation) }
+    activation = { target = item, input = input }
 end
 
 local function resolveFocus(observed)
@@ -99,14 +98,27 @@ local function resolveFocus(observed)
         cancelActivation()
         return observed
     end
-    if not observed or observed == target then return observed end
-    if activation.retries == 0 then cancelActivation(); return observed end
-    activation.retries = activation.retries - 1
-    -- The application is already active. Reactivating it can repeat the bounce.
-    target.window:becomeMain()
-    target.window:raise()
-    refresh:start()
+    if not observed then return nil end
     return target
+end
+
+local function verifyActivation()
+    if not activation then return end
+    -- Rendering and activating can consume most of 300 ms. Start the settling
+    -- window here, and check independently of delayed window-filter events.
+    local deadline = hs.timer.absoluteTime() + 3e8
+    activation.check = hs.timer.doEvery(0.05, function()
+        local observed = focused()
+        local target = resolveFocus(observed)
+        if hs.timer.absoluteTime() >= deadline then
+            cancelActivation()
+            if target ~= observed then refresh:start() end
+        elseif target ~= observed then
+            -- Reactivating the app can repeat the bounce.
+            target.window:becomeMain()
+            target.window:raise()
+        end
+    end)
 end
 
 local function activate(item)
@@ -137,6 +149,7 @@ local function selectItem(item)
     end
     render()
     activate(item)
+    verifyActivation()
 end
 
 local function switch(space, follow)
