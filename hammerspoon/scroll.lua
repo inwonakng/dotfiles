@@ -26,10 +26,36 @@ local function contains(frame, point)
         and point.y >= frame.y and point.y < frame.y + frame.h
 end
 
+local function sameBounds(a, b)
+    return a and b and a.x == b.x and a.y == b.y and a.w == b.w and a.h == b.h
+end
+
+-- Safari can wrap a web view in another scroll area with the same bounds.
+local function mergeNestedArea(areas, element, frame, checkpoint)
+    for _, area in ipairs(areas) do
+        -- Clipping can make different-sized areas look identical on screen.
+        if sameBounds(area.frame, frame) and sameBounds(AX.frame(area.element), AX.frame(element)) then
+            local parent = element:attributeValue("AXParent")
+            while parent do
+                checkpoint()
+                if parent == area.element then
+                    if element:attributeValue("AXVerticalScrollBar") and not parent:attributeValue("AXVerticalScrollBar") then
+                        area.element = element
+                    end
+                    return true
+                end
+                parent = parent:attributeValue("AXParent")
+            end
+        end
+    end
+    return false
+end
+
 function M.scan(context, checkpoint)
     local areas, web = {}, {}
     AX.walk(context, function(element, role, frame, display, _, hasFrame)
         if not hasFrame or frame.w < 4 or frame.h < 4 then return end
+        if role == "AXScrollArea" and mergeNestedArea(areas, element, frame, checkpoint) then return end
         local list = role == "AXScrollArea" and areas or role == "AXWebArea" and web
         if list then list[#list + 1] = { element = element, frame = frame, display = display, size = frame.w * frame.h } end
     end, checkpoint)
