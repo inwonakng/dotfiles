@@ -44,22 +44,33 @@ local function stackPreviews(space, visible)
             end
         end
     end
-    local deepest, repair = -1, false
+    -- Start at the deepest misplaced window, not the deepest visible one.
+    -- Raising a correctly stacked Rex tile can steal focus from its float.
+    local deepest, buried, repair = -1, {}, nil
     for _, id in ipairs(hs.window._orderedwinids()) do
         local depth = rank[id]
         if depth then
-            if depth < deepest then repair = true end
+            if depth < deepest then
+                buried[id] = true
+                repair = math.max(repair or -1, depth)
+            end
             deepest = math.max(deepest, depth)
         end
     end
     if not repair then return end
-    for level = deepest - 1, -1, -1 do
+    -- Peers at the repair depth can stay put. Nearer layers must go back on top.
+    for level = repair, -1, -1 do
         local layer = layers[level] or {}
         for i = #layer, 1, -1 do
-            if layer[i] ~= front then layer[i].window:raise() end
+            local item = layer[i]
+            if item ~= front and (level < repair or buried[item.id]) then item.window:raise() end
         end
     end
-    front.window:raise()
+    -- macOS can raise a different app's window behind the active window.
+    for _, id in ipairs(hs.window._orderedwinids()) do
+        if id == front.id then return end
+        if rank[id] then front.window:raise(); return end
+    end
 end
 
 local function floatFrame(item, area)
