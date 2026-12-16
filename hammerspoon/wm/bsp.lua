@@ -142,20 +142,11 @@ function Bsp:neighbor(item, dx, dy, area)
     return best
 end
 
-function Bsp:move(item, dx, dy, area, reinsert)
+function Bsp:swap(item, dx, dy, area)
     local other = self:neighbor(item, dx, dy, area)
     if not other then return end
-    if not reinsert then
-        item.leaf, other.leaf = other.leaf, item.leaf
-        item.leaf.item, other.leaf.item = item, other
-        return
-    end
-    self:remove(item)
-    local target, added = other.leaf, leaf(item)
-    local parent = target.parent
-    local first, second = target, added
-    if dx + dy < 0 then first, second = added, target end
-    replace(self, parent, target, split(first, second, dx ~= 0 and "x" or "y"))
+    item.leaf, other.leaf = other.leaf, item.leaf
+    item.leaf.item, other.leaf.item = item, other
 end
 
 -- An edge belongs to the nearest ancestor split facing that direction.
@@ -170,6 +161,20 @@ local function divider(item, dx, dy)
             and first == (dx + dy > 0))) then return parent end
         node = parent
     end
+end
+
+-- Split the whole remaining layout, even when the tile already touches
+-- the requested edge. Keep a resized outer strip intact on repeated presses.
+function Bsp:extract(item, dx, dy)
+    if not divider(item) then return end
+    local axis = dx ~= 0 and "x" or "y"
+    local before = dx + dy < 0
+    local edge = before and self.root.first or self.root.second
+    if self.root.axis == axis and edge == item.leaf then return end
+    self:remove(item)
+    local first, second = self.root, leaf(item)
+    if before then first, second = second, first end
+    self.root = split(first, second, axis)
 end
 
 function Bsp.rotate(item)

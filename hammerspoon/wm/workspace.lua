@@ -91,7 +91,7 @@ end
 function Workspace:move(item, dx, dy, area)
     local column = item.column
     if not column then return end
-    if self.mode == "bsp" then return self.bsp:move(item, dx, dy, area) end
+    if self.mode == "bsp" then return self.bsp:swap(item, dx, dy, area) end
     if dx == 0 then
         local row = indexOf(column, item)
         if column[row + dy] then column[row], column[row + dy] = column[row + dy], item end
@@ -106,9 +106,9 @@ function Workspace:move(item, dx, dy, area)
     end
 end
 
-function Workspace:join(item, dx, dy, area)
+function Workspace:join(item, dx, dy)
     if not item.column then return end
-    if self.mode == "bsp" then return self.bsp:move(item, dx, dy, area, true) end
+    if self.mode == "bsp" then return self.bsp:extract(item, dx, dy) end
     if dx == 0 then return end
     local column = self.columns[indexOf(self.columns, item.column) + dx]
     if not column then return end

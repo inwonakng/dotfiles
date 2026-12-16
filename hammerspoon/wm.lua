@@ -457,7 +457,7 @@ local function bindKeys()
             if item then space:move(item, dx, dy, desktop.active.area); render() end
         end)
         bind(ctrl, key, function(space, item)
-            if item then space:join(item, dx, dy, desktop.active.area); render() end
+            if item then space:join(item, dx, dy); render() end
         end)
         for _, shrink in ipairs({ false, true }) do
             local function adjust()
