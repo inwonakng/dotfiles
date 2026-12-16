@@ -14,7 +14,7 @@ local filter, refresh, screenWatcher, indicator, picker
 local resolving, guard
 local pending = {}
 local savedKey, layoutKey = "localWM.rexSummons", "localWM.layout"
-local saved, layout, ready
+local saved, layout, checkpoint
 local debugging = false
 
 local function matchRules(bundle, app, title)
@@ -39,8 +39,22 @@ local function current()
     return desktop.active.space
 end
 
+local function saveLayout()
+    -- Parked Rex windows have no workspace, so keep their identities separately.
+    local records = {}
+    for _, item in pairs(windows) do
+        if item.summoned then
+            records[tostring(item.id)] = { id = item.id, pid = item.pid, target = item.summoned,
+                workspace = item.workspace and item.workspace.name, popupSize = item.popupSize }
+        end
+    end
+    hs.settings.set(savedKey, records)
+    hs.settings.set(layoutKey, Layout.capture(desktop))
+end
+
 local function render()
     Placement.apply(desktop, windows)
+    if checkpoint then checkpoint:start() end
     if debugging then
         local focus, tile = current().recent[1], current():latest(false)
         log.i(string.format("%s:%s focus=%s tile=%s columns=%d", desktop.active.name, current().name,
@@ -509,11 +523,19 @@ function M.start()
     end)
     screenWatcher = hs.screen.watcher.new(updateScreens):start()
     reconcile()
-    ready = true
+    -- A config reload can tear down Lua before the shutdown callback completes.
+    checkpoint = hs.timer.delayed.new(0.1, saveLayout)
+    checkpoint:start()
 end
 
 function M.stop()
     if not desktop then return end
+    if checkpoint then
+        checkpoint:stop()
+        checkpoint = nil
+        local ok, err = pcall(saveLayout)
+        if not ok then log.w(tostring(err)) end
+    end
     pending = {}
     cancelActivation()
     if guard then guard:stop() end
@@ -524,22 +546,11 @@ function M.stop()
     for _, key in ipairs(keys) do key:delete() end
     if picker then picker:stop() end
     if indicator then indicator:delete() end
-    local snapshot = ready and Layout.capture(desktop)
-    -- Parked Rex windows have no workspace, so keep their identities separately.
-    local records = {}
     for _, item in pairs(windows) do
-        if item.summoned then
-            records[tostring(item.id)] = { id = item.id, pid = item.pid, target = item.summoned,
-                workspace = item.workspace and item.workspace.name, popupSize = item.popupSize }
-        end
         local ok, err = pcall(Placement.release, item)
         if not ok then log.w(tostring(err)) end
     end
-    if ready then
-        hs.settings.set(savedKey, records)
-        hs.settings.set(layoutKey, snapshot)
-    end
-    desktop, ready = nil, false
+    desktop = nil
 end
 
 return M
