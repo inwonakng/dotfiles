@@ -33,7 +33,7 @@
       "src": "https://github.com/stevearc/conform.nvim"
     },
     "copilot.lua": {
-      "rev": "e32af8b7a41e3fc8f57e6735d3a75973b32bbab1",
+      "rev": "aef4a6a7a97df9bfc66bb3f2593d87aabdb3c79c",
       "src": "https://github.com/zbirenbaum/copilot.lua"
     },
     "diffview.nvim": {
@@ -89,15 +89,15 @@
       "src": "https://github.com/nvim-treesitter/nvim-treesitter"
     },
     "nvim-treesitter-context": {
-      "rev": "67f432e59ebddc2a65535b81750cb68e73d11e01",
+      "rev": "020b45f4e7ae427bbd1f2379079c13b34319fd3b",
       "src": "https://github.com/nvim-treesitter/nvim-treesitter-context"
     },
     "nvim-web-devicons": {
-      "rev": "75fe5a7f3097cc31acefe72d8da20edafd6e4ce5",
+      "rev": "a4ae0b8c865d28e45eb364168ec0548cc54ab82b",
       "src": "https://github.com/nvim-tree/nvim-web-devicons"
     },
     "obsidian.nvim": {
-      "rev": "e8d0c1b26c809cad39c455018a2998ce8c61b326",
+      "rev": "7be983952cc1106c6466eaf6737cf1baaaace9f9",
       "src": "https://github.com/obsidian-nvim/obsidian.nvim"
     },
     "oil.nvim": {
