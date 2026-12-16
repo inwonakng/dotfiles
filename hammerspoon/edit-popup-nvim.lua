@@ -41,4 +41,12 @@ vim.api.nvim_create_autocmd("VimLeavePre", {
         vim.fn.writefile({ "apply" }, vim.env.HS_EDIT_POPUP_DIRECTORY .. "/apply")
     end,
 })
-vim.fn.writefile({ "ready" }, vim.env.HS_EDIT_POPUP_DIRECTORY .. "/ready")
+-- The -c helper runs before VimEnter and the first screen redraw.
+vim.api.nvim_create_autocmd("VimEnter", {
+    group = group,
+    once = true,
+    callback = vim.schedule_wrap(function()
+        vim.cmd.redraw()
+        vim.fn.writefile({ "ready" }, vim.env.HS_EDIT_POPUP_DIRECTORY .. "/ready")
+    end),
+})
