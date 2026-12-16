@@ -1,40 +1,53 @@
 const { workspaces, layout } = require('./config')
 const { watch, unwatch, presses } = require('../input')
-const { panel, notice } = require('../overlay')
+const { panel, notice, pretty, jsonPanel } = require('../overlay')
 const directions = [['h', -1, 0], ['j', 0, 1], ['k', 0, -1], ['l', 1, 0]]
 
 function start(desktop, select, render, inspect) {
   const keys = [], resize = hs.hotkey.createModal()
   const current = () => desktop.active.space
-  let panels = [], resizing, identification, dismiss
+  let panels = [], resizing, modal, dismiss
   function clear() {
     for (const canvas of panels) canvas.destroy()
     panels = []
   }
   function hide() {
     clear()
-    identification?.destroy()
-    identification = undefined
+    modal?.destroy()
+    modal = undefined
     unwatch(dismiss)
     dismiss = undefined
     if (resizing) resize.exit()
     resizing = undefined
   }
   function identify() {
-    identification = hs.hotkey.createModal().bind([], 'escape', hide)
+    modal = hs.hotkey.createModal().bind([], 'escape', hide)
     desktop.displays.forEach((d, i) => {
       const key = String((i + 1) % 10)
       function copy() {
         hide()
         notice(hs.pasteboard.writeString(d.id) ? `Copied display ${i + 1} UUID` : 'Could not copy UUID')
       }
-      if (i < 10) identification.bind([], key, copy)
+      if (i < 10) modal.bind([], key, copy)
       const p = panel([`${i + 1}: ${d.name}`, `${d.alias || 'Unconfigured'} · ${d.full.w}x${d.full.h}`, d.id,
         `${i < 10 ? `Press ${key} or click` : 'Click'} to copy UUID · Esc to cancel`], d.area, 430)
       panels.push(p.ignoreMouseEvents(false).clickActivating(false).canvasMouseEvents(false, true, false, false)
         .mouseCallback((_, event) => { if (event === 'mouseUp') copy() }))
     })
-    identification.enter()
+    modal.enter()
+  }
+  function details() {
+    const info = inspect()
+    if (!info) return notice('No focused window')
+    const json = pretty(JSON.parse(JSON.stringify(info, (_, v) => v === undefined ? null : v)))
+    function copy() {
+      hide()
+      notice(hs.pasteboard.writeString(json) ? 'Copied window info' : 'Could not copy window info')
+    }
+    modal = hs.hotkey.createModal().bind([], 'escape', hide).bind([], 'q', hide).bind([], 'return', copy)
+    panels.push(jsonPanel(`${info.app} · window ${info.id}`, json, 'Return to copy JSON · Esc or Q to dismiss',
+      desktop.active.area))
+    modal.enter()
   }
   function refresh() {
     const { area, space } = desktop.active, item = space.latest(), bsp = space.mode === 'bsp'
@@ -57,6 +70,7 @@ function start(desktop, select, render, inspect) {
         `Alt + ID: switch · Add Shift to send · ${workspaces.names}`,
         'Alt Tab: previous · Alt [ / ]: display · Add Ctrl to swap',
         'Alt Ctrl 1 / 2: scrolling / BSP · Alt Ctrl D: identify displays',
+        'Alt Shift D: inspect focused window',
         'Alt Ctrl Shift R: reload · Alt Shift /: guide · Esc to dismiss'], area, 590))
     }
   }
@@ -105,7 +119,7 @@ function start(desktop, select, render, inspect) {
   bind(alt, '\\', (s, i) => { if (i && s.mode === 'bsp') { s.bsp.rotate(i); render() } })
   bind(ctrl, 'd', identify)
   bind(shift, '/', guide)
-  bind(shift, 'd', () => notice(JSON.stringify(inspect(), null, 2), 5))
+  bind(shift, 'd', details)
   bind(ctrl, 'b', (s, i, area) => {
     if (s.mode === 'bsp') s.bsp.balance(area)
     else if (i?.column) i.column.width = s.defaultWidth

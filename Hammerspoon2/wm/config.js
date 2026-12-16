@@ -48,6 +48,8 @@ module.exports = {
     { bundle: "ch.protonvpn.mac", floating: true },
     { bundle: "com.cisco.secureclient.gui", floating: true },
     { app: "Local Relay", floating: true },
+    // macOS privacy prompts ("... would like to record this screen", etc.)
+    { bundle: "com.apple.accessibility.universalAccessAuthWarn", floating: true },
     { bundle: "com.apple.Safari", title: /^Bitwarden$/, floating: true },
     { bundle: "org.mozilla.firefox", title: /Extension: \(Bitwarden Password Manager\)/, floating: true },
     { bundle: "org.zotero.zotero", title: /Move to Trash/, floating: true },
