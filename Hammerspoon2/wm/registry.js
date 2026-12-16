@@ -2,8 +2,9 @@
 // already open at startup. Enumerate the owning app independently of the filter.
 const appEvents = ['didLaunch', 'didActivate', 'didHide', 'didUnhide', 'didChangeActivationPolicy']
 const retryDelays = [0.1, 0.2, 0.4]
+const missingGraceMs = 500
 
-function create(windows, { track, drop, invalidate, titleChanged, refresh }) {
+function create(windows, { track, drop, invalidate, titleChanged, refresh, log }) {
   const processes = new Map(), dirty = new Set(), titles = new Set(), terminated = new Set()
   const ignored = new Set([...hs.window.allWindowsIgnore, 'org.pqrs.Karabiner-AXNotifier'])
   let full = false
@@ -35,16 +36,20 @@ function create(windows, { track, drop, invalidate, titleChanged, refresh }) {
     if (process.observer) hs.ax.off(process.observer, 'AXWindowCreated', process.created)
     processes.delete(process.app.pid)
   }
-  function retry(process) {
-    if (process.timer || process.attempts >= retryDelays.length) return
-    process.timer = hs.timer.doAfter(retryDelays[process.attempts++], () => {
+  function retry(process, deadline) {
+    if (process.timer) return
+    let delay = retryDelays[process.attempts]
+    if (delay != null) process.attempts++
+    else if (deadline == null) return
+    else delay = Math.max(0.01, (deadline - Date.now()) / 1000)
+    process.timer = hs.timer.doAfter(delay, () => {
       process.timer = undefined
       dirty.add(process.app.pid)
       refresh()
     })
   }
 
-  function scan(process, spaces) {
+  function scan(process, spaces, recovering) {
     const { app } = process
     const { pid, isHidden } = app
     let changed = false
@@ -61,45 +66,65 @@ function create(windows, { track, drop, invalidate, titleChanged, refresh }) {
     const native = ax?.attributeValue('AXWindows')
     const seen = new Set()
     let incomplete = !native || (!process.observer && !process.unsupported)
-    for (const win of app.allWindows) {
-      if (!win.isStandard || !win.id) continue
-      seen.add(win.id)
-      let item = windows.get(win.id)
-      if (item && item.pid !== pid) { drop(item); item = undefined; changed = true }
-      if (!item) {
-        item = track(win)
-        if (!item) { incomplete = true; continue }
-        changed = true
-      }
+    function observe(item, win) {
       item.window = win
-      item.missing = false
+      item.missingSince = undefined
       let reason
       if (isHidden) reason = 'hidden'
       else if (win.isMinimized) reason = 'minimized'
       else if (win.isFullscreen) reason = 'fullscreen'
       else if (spaces) {
         const membership = win.spaces
-        if (!membership.length) { incomplete = true; reason = item.inactive || 'unknown' }
+        if (!membership.length) { incomplete = true; reason = 'unknown' }
         else if (!membership.some(s => s.isCurrent)) reason = 'space'
       }
       if (item.inactive !== reason) {
+        if (reason) log('inactive', item, 'reason=' + reason)
+        else log('recovered', item, 'from=' + item.inactive)
         item.inactive = reason
         invalidate(item)
         changed = true
       }
       if (titles.has(win.id) && titleChanged(item)) changed = true
     }
-    // A transient failure or a single omission must not lose the saved slot.
+    for (const win of app.allWindows) {
+      if (!win.isStandard || !win.id) continue
+      seen.add(win.id)
+      let item = windows.get(win.id)
+      if (item && item.pid !== pid) { drop(item, 'id-reused'); item = undefined; changed = true }
+      if (!item) {
+        item = track(win)
+        if (!item) { incomplete = true; continue }
+        log('track', item)
+        changed = true
+      }
+      observe(item, win)
+    }
+    // Keep the workspace slot but don't place or focus a stale AX window.
+    let deadline
     for (const item of windows.values()) {
       if (!native || item.pid !== pid || seen.has(item.id)) continue
       const win = hs.window.forID(item.id)
-      if (win?.pid === pid) item.missing = false
-      else if (item.missing) { drop(item); changed = true; continue }
-      else item.missing = true
-      incomplete = true
+      if (win?.pid === pid) {
+        observe(item, win)
+        incomplete = true
+        continue
+      }
+      const now = Date.now()
+      if (item.missingSince == null) {
+        item.missingSince = now
+        item.inactive = 'missing'
+        log('missing', item)
+        invalidate(item)
+        changed = true
+      }
+      if (recovering) continue
+      const expires = item.missingSince + missingGraceMs
+      if (now >= expires) { drop(item, 'missing'); changed = true; continue }
+      deadline = Math.min(deadline ?? expires, expires)
     }
     if (native && native.filter(e => e.subrole === 'AXStandardWindow').length > seen.size) incomplete = true
-    if (incomplete || (!seen.size && app.kind === 'standard')) retry(process)
+    if (deadline != null || incomplete || (!seen.size && app.kind === 'standard')) retry(process, deadline)
     else {
       process.timer?.stop()
       process.timer = undefined
@@ -108,7 +133,7 @@ function create(windows, { track, drop, invalidate, titleChanged, refresh }) {
     return changed
   }
 
-  function sync(force) {
+  function sync(force, recovering) {
     let changed = false
     const running = new Map()
     if (force || full) {
@@ -119,14 +144,14 @@ function create(windows, { track, drop, invalidate, titleChanged, refresh }) {
         dirty.add(app.pid)
       }
       for (const [pid, process] of processes) {
-        if (!running.has(pid) && !process.app.isRunning) terminated.add(pid)
+        if (!recovering && !running.has(pid) && !process.app.isRunning) terminated.add(pid)
       }
     }
     for (const pid of terminated) {
       if (processes.has(pid)) forget(processes.get(pid))
       dirty.delete(pid)
       for (const item of windows.values()) {
-        if (item.pid === pid) { drop(item); changed = true }
+        if (item.pid === pid) { drop(item, 'terminated'); changed = true }
       }
     }
     terminated.clear()
@@ -143,8 +168,9 @@ function create(windows, { track, drop, invalidate, titleChanged, refresh }) {
       }
       if (force) process.attempts = 0
       try {
-        if (scan(process, spaces)) changed = true
+        if (scan(process, spaces, recovering)) changed = true
       } catch (error) {
+        log('scan failed pid=' + pid)
         console.warn(`Cannot scan windows for ${pid}: ${error}`)
         retry(process)
       }

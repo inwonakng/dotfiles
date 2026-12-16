@@ -4,7 +4,7 @@ const { panel, notice, pretty, jsonPanel } = require('../overlay')
 const { menu } = require('./hud')
 const directions = [['h', -1, 0], ['j', 0, 1], ['k', 0, -1], ['l', 1, 0]]
 
-function start(desktop, { select, render, inspect, reload, toggleMode, summon, picker }) {
+function start(desktop, { select, render, inspect, reload, toggleMode, summon, picker, log }) {
   const keys = [], resize = hs.hotkey.createModal()
   const current = () => desktop.active.space
   let panels = [], resizing, modal, leader, delay
@@ -171,7 +171,11 @@ function start(desktop, { select, render, inspect, reload, toggleMode, summon, p
   function switchTo(space, follow = false) {
     if (!space) return
     const item = current().latest()
-    if (follow && item && item.workspace !== space) space.add(item, true)
+    if (follow && item && item.workspace !== space) {
+      const from = item.workspace.name
+      space.add(item, true)
+      log('move', item, 'reason=shortcut from=' + from)
+    }
     desktop.show(space)
     select(space.latest())
   }
@@ -234,6 +238,7 @@ function start(desktop, { select, render, inspect, reload, toggleMode, summon, p
     i.zoom = false
     i.floating = !i.floating
     s.add(i, true)
+    log('reclassify', i, 'reason=toggle')
     select(i)
   }
   function zoom(_, i) { if (i) { i.zoom = !i.zoom; render() } }

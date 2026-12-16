@@ -53,6 +53,18 @@ function start(reload) {
   const indicator = tiling ? require('./wm/indicator').create() : null
   let activation, resolving, debugging = false, controls, picker
 
+  const history = []
+  function log(event, item, detail) {
+    let line = new Date().toTimeString().slice(0, 8) + ' ' + event
+    if (item) {
+      line += ` ${item.appName}#${item.id} workspace=${item.workspace?.name ?? '-'} floating=${!!item.floating}`
+      if (item.summoned) line += ' summoned=' + item.summoned
+    }
+    if (detail) line += ' ' + detail
+    history.push(line)
+    if (history.length > 300) history.shift()
+  }
+
   function focused() {
     const item = windows.get(hs.window.focusedWindow()?.id)
     return item?.inactive ? undefined : item
@@ -145,7 +157,7 @@ function start(reload) {
         if (!popup.parked) item.display = screen?.uuid || desktop.active.id
       }
       if (popup.parked ?? !popup.workspace) return item
-    }
+    } else if (popup) log('restore-missed', item, 'popup=' + popup.summoned)
     if (!tiling) return item
     if (record && record.pid === app.pid && record.bundle === app.bundleID) {
       if (desktop.spaces[record.workspace] && record.summoned === item.summoned &&
@@ -171,11 +183,14 @@ function start(reload) {
     if (rule.floating !== old.floating) item.floating = rule.floating
     if (space === item.workspace && item.floating === !item.column) return false
     item.zoom = false
+    const from = item.workspace.name
     space.add(item, focused() === item)
+    log('reclassify', item, 'reason=title-rule from=' + from)
     return true
   }
 
-  function drop(item) {
+  function drop(item, reason) {
+    log('drop', item, 'reason=' + reason)
     placement.invalidate(item)
     item.workspace?.remove(item)
     windows.delete(item.id)
@@ -185,13 +200,14 @@ function start(reload) {
   }
 
   const registry = require('./wm/registry').create(windows, {
-    track, drop, invalidate: placement.invalidate, titleChanged, refresh,
+    track, drop, invalidate: placement.invalidate, titleChanged, refresh, log,
   })
   const spaceChanged = () => registry.request()
+  let wakeTimers = []
 
   function reconcile(force = false) {
     const before = current()?.latest()
-    let changed = registry.sync(force) || force
+    let changed = registry.sync(force, wakeTimers.length > 0) || force
     if (!tiling) {
       if (changed && managed.size) render()
       return
@@ -199,9 +215,14 @@ function start(reload) {
     const item = focused()
     if (activation && (current().latest() !== activation.target || !activation.input.isEnabled() ||
         item && item.pid !== activation.target.pid && !activation.raised.has(item))) cancelActivation()
-    if (before && !windows.has(before.id) && current().latest()) return select(current().latest())
+    if (before && (!windows.has(before.id) || (!wakeTimers.length && before.inactive === 'missing')) && current().latest()) {
+      return select(current().latest())
+    }
     if (!activation && item && item !== current().latest()) {
-      if (!item.workspace) current().add(item, true)
+      if (!item.workspace) {
+        current().add(item, true)
+        log('unpark', item, 'reason=focus')
+      }
       desktop.show(item.workspace)
       item.workspace.select(item)
       changed = true
@@ -220,11 +241,36 @@ function start(reload) {
     controls?.hide()
     desktop.update(displays, hs.screen.main()?.uuid)
     indicator?.refresh(desktop.displays)
+    rescan()
+  }
+
+  function rescan() {
     for (const item of managed.values()) placement.invalidate(item)
     reconcile(true)
   }
 
+  function cancelWake() {
+    for (const timer of wakeTimers) timer.stop()
+    wakeTimers = []
+  }
+  function wake(event) {
+    cancelWake()
+    log('wake ' + event)
+    const delays = [1, 3, 5]
+    wakeTimers = delays.map(seconds => hs.timer.doAfter(seconds, () => {
+      const final = seconds === delays[delays.length - 1]
+      if (final) wakeTimers = []
+      log('wake rescan +' + seconds + 's')
+      rescan()
+      if (final) log('wake recovery complete')
+    }))
+    screens()
+  }
+  const systemWake = () => wake('systemDidWake')
+  const screensWake = () => wake('screensDidWake')
+
   function park(item) {
+    log('park', item)
     if (!tiling) {
       item.display = undefined
       render()
@@ -269,8 +315,10 @@ function start(reload) {
           item.summoned = target
           item.popupSize = popup ? { w: 710, h: 200 } : undefined
           item.zoom = false
+          const from = item.workspace?.name
           if (tiling) space.add(item, true)
           else { desktop.show(item); render() }
+          log('summon', item, from && 'from=' + from)
           select(item)
           async function ensureFocus() {
             const deadline = Date.now() + 1000
@@ -344,8 +392,9 @@ function start(reload) {
     registry.stop()
     hs.screen.off('change', screens)
     hs.screen.off('spaceChange', spaceChanged)
-    hs.power.off('systemDidWake', screens)
-    hs.power.off('screensDidWake', screens)
+    hs.power.off('systemDidWake', systemWake)
+    hs.power.off('screensDidWake', screensWake)
+    cancelWake()
     cancelActivation()
     picker?.stop()
     controls?.stop()
@@ -363,14 +412,14 @@ function start(reload) {
     for (const event of events) filter.on(event, change)
     hs.screen.on('change', screens)
     hs.screen.on('spaceChange', spaceChanged)
-    hs.power.on('systemDidWake', screens)
-    hs.power.on('screensDidWake', screens)
+    hs.power.on('systemDidWake', systemWake)
+    hs.power.on('screensDidWake', screensWake)
     screens()
     try { picker = require('./wm/picker').start(desktop, focused, select) }
     catch (error) { console.error(String(error)); notice('Window picker unavailable') }
-    controls = require('./wm/controls').start(desktop, { select, render, inspect, reload, toggleMode, summon, picker })
+    controls = require('./wm/controls').start(desktop, { select, render, inspect, reload, toggleMode, summon, picker, log })
   } catch (error) { stop(); throw error }
-  return { inspect, status, reconcile: screens, debug: enabled => debugging = !!enabled, summon, stop,
+  return { inspect, status, logs: () => history.slice(), reconcile: screens, debug: enabled => debugging = !!enabled, summon, stop,
     parkPopup: (win, valid) => enqueue(() => {
       const item = windows.get(win.id)
       if (item?.floating && valid()) park(item)
