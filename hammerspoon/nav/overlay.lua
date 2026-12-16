@@ -30,8 +30,6 @@ local function badgeFrame(x, y, frame, display, w, used)
     local right, bottom = display.w - w, display.h - badgeHeight
     local center = x + (frame.w - w) / 2
     local below, above = y + frame.h + badgeGap, y - badgeHeight - badgeGap
-    local preferred, alternate, direction = below, above, 1
-    if below > bottom then preferred, alternate, direction = above, below, -1 end
     local function at(px, py)
         return { x = math.max(0, math.min(px, right)), y = math.max(0, math.min(py, bottom)), w = w, h = badgeHeight }
     end
@@ -42,19 +40,33 @@ local function badgeFrame(x, y, frame, display, w, used)
         end
         return true
     end
-    local base = at(center, preferred)
-    if fits(base) then return base end
-    -- A small sideways shift or one extra row keeps the badge close to its control.
+    -- Try both adjacent edges before moving away from the control.
     local step = math.min(8, w / 2)
-    for _, row in ipairs({ preferred, preferred + direction * (badgeHeight + badgeGap), alternate }) do
-        if row >= 0 and row <= bottom then
-            for _, dx in ipairs({ 0, -step, step }) do
-                local candidate = at(center + dx, row)
-                if fits(candidate) then return candidate end
+    local stride = badgeHeight + badgeGap
+    for _, offset in ipairs({ 0, stride }) do
+        for _, dx in ipairs({ 0, -step, step, -w - badgeGap, w + badgeGap }) do
+            for _, row in ipairs({ below + offset, above - offset }) do
+                if row >= 0 and row <= bottom then
+                    local candidate = at(center + dx, row)
+                    if fits(candidate) then return candidate end
+                end
             end
         end
     end
-    return base
+    return at(center, below <= bottom and below or above)
+end
+
+local function connector(layer, color, badge, x, y, frame)
+    local below = badge.y >= y + frame.h
+    local edge = below and y + frame.h or y
+    local near = below and badge.y or badge.y + badge.h
+    local mid = x + frame.w / 2
+    if math.abs(near - edge) <= badgeGap and mid >= badge.x and mid <= badge.x + badge.w then return end
+    if not below and near > y then return end -- A full-height target has no outside edge available.
+    layer.outlines[#layer.outlines + 1] = {
+        type = "segments", action = "stroke", strokeColor = color, strokeWidth = 1,
+        coordinates = { { x = mid, y = edge }, { x = badge.x + badge.w / 2, y = near } },
+    }
 end
 
 local function drawLayer(layers, index, display, elements, labels, level)
@@ -96,6 +108,7 @@ function Overlay:draw(items, selected, prompt)
             local used = occupied[item.display]
             local placement = badgeFrame(x, y, frame, display, w, used)
             used[#used + 1] = placement
+            connector(layer, self.color, placement, x, y, frame)
             badge(layer.labels, placement, item.label, 11, self.color, self.ink)
         end
     end
