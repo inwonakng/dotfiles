@@ -17,7 +17,7 @@
     "+web_fetch"
   ],
   "defaultProvider": "relay",
-  "defaultModel": "claude/default",
+  "defaultModel": "gpt-6.3-astra",
   "defaultThinkingLevel": "high",
   "codemode": {
     "mode": "on",

@@ -20,13 +20,13 @@ subagents:
   models:
     researcher:
       provider: relay
-      model: gpt-6.1-sol
+      model: gpt-6.2-sol
     reviewer:
       provider: relay
-      model: gpt-6.1-sol
+      model: gpt-6.2-sol
     verifier:
       provider: relay
-      model: gpt-6.1-sol
+      model: gpt-6.2-sol
     worker:
       provider: relay
-      model: gpt-6.1-sol
+      model: gpt-6.2-sol
