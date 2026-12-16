@@ -6,6 +6,7 @@ local styledtext = require("hs.styledtext")
 local AX = require("nav.ax")
 local Overlay = require("nav.overlay")
 local Session = require("nav.session")
+local Safari = require("nav.safari")
 
 local M = {}
 local session, hintKey, searchKey
@@ -129,10 +130,12 @@ function M.scan(context, search, checkpoint)
             if #targets >= hintLimit then return targets end
         end
     end
+    local webViewport
     AX.walk(context, function(element, role, frame, display, viewport, hasFrame)
         if hasFrame and actionable(element, role) then add(element, frame, display) end
         if #targets >= hintLimit then return "stop" end
         if role ~= "AXWebArea" then return end
+        webViewport = webViewport or viewport
         local results = webResults(element, checkpoint)
         if not results then return end
         local parentClip = clipWebParents(element, viewport, checkpoint)
@@ -152,7 +155,7 @@ function M.scan(context, search, checkpoint)
         end
         return false -- The predicate already found the visible controls in this subtree.
     end, checkpoint)
-    return targets
+    return targets, webViewport
 end
 
 local function labelTargets(targets)
@@ -262,15 +265,31 @@ local function activate(search)
         state.display = state.display or 1
         state.overlay = Overlay.new(context.displays, color, ink)
         if search then redraw(state) end
-        state:run(function(checkpoint)
-            AX.enableWebAccessibility(context.app, context.appAX)
-            return M.scan(context, search, checkpoint)
-        end, function(targets)
+        -- Run Safari alongside AX, outside the scan coroutine. Assign labels only once.
+        local targets, viewport, pointers
+        local function show()
+            if not targets or not pointers then return end
+            if viewport then Safari.append(targets, pointers, viewport, context.displays, hintLimit) end
             if #targets == 0 and not search then state:close(); return end
             state.targets = targets
             labelTargets(targets)
             redraw(state)
-        end)
+        end
+        if not search and state.windowId and context.app:bundleID() == "com.apple.Safari" then
+            state.onClose = Safari.scan(state.windowId, hintLimit, function(result)
+                state:guard(function()
+                    if not state:checkFocus() then return end
+                    pointers = result
+                    show()
+                end)
+            end)
+        else
+            pointers = ""
+        end
+        state:run(function(checkpoint)
+            AX.enableWebAccessibility(context.app, context.appAX)
+            targets, viewport = M.scan(context, search, checkpoint)
+        end, show)
     end)
 end
 
