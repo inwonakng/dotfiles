@@ -39,13 +39,15 @@ function start(reload) {
   function save() {
     if (tiling) hs.userdefaults.set(key, JSON.stringify(desktop.capture(windows)))
   }
+  function popupRecord(item) {
+    const { id, pid, summoned, popupSize } = item
+    return { id, pid, summoned, popupSize, parked: tiling ? !item.workspace : !item.display }
+  }
   // Carry popup ownership across a reload without modifying the saved tiled layout.
   function savePopups() {
     const records = {}
     for (const item of managed.values()) {
-      if (!item.summoned) continue
-      const { id, pid, summoned, popupSize } = item
-      records[id] = { id, pid, summoned, popupSize, parked: tiling ? !item.workspace : !item.display }
+      if (item.summoned) records[item.id] = popupRecord(item)
     }
     hs.userdefaults.set(popupKey, JSON.stringify(records))
   }
@@ -191,11 +193,13 @@ function start(reload) {
 
   function drop(item, reason) {
     log('drop', item, 'reason=' + reason)
+    // AX can lose a popup before wake recovery starts. Capture its parked state before removal.
+    if (reason === 'missing' && item.summoned) popups[item.id] = popupRecord(item)
+    else delete popups[item.id]
     placement.invalidate(item)
     item.workspace?.remove(item)
     windows.delete(item.id)
     if (!tiling) desktop.popups.delete(item.id)
-    delete popups[item.id]
     if (saved.windows) delete saved.windows[item.id]
   }
 
