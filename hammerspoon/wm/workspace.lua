@@ -25,8 +25,8 @@ function Workspace:select(item)
     table.insert(self.recent, 1, item)
 end
 
-local function insertColumn(self, index, item)
-    local column = { item, width = 0.8 }
+local function insertColumn(self, index, item, width)
+    local column = { item, width = width or 0.8 }
     table.insert(self.columns, index, column)
     item.column = column
 end
@@ -45,12 +45,13 @@ function Workspace:remove(item)
 end
 
 function Workspace:add(item, foreground)
+    local width = item.column and item.column.width
     if item.workspace then item.workspace:remove(item) end
     item.workspace = self
     if not item.floating then
         local anchor = self:latest(false)
         local index = anchor and indexOf(self.columns, anchor.column) or 0
-        insertColumn(self, index + 1, item)
+        insertColumn(self, index + 1, item, width)
     end
     table.insert(self.recent, foreground and 1 or #self.recent + 1, item)
 end

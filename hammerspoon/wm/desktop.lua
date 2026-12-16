@@ -62,4 +62,13 @@ function Desktop:adjacent(direction)
     end
 end
 
+function Desktop:swapAdjacent(direction)
+    local source, target = self.active, self:adjacent(direction)
+    if source == target then return false end
+    source.previous, target.previous = source.space, target.space
+    source.space, target.space = target.space, source.space
+    self.active = target
+    return true
+end
+
 return Desktop

@@ -64,15 +64,21 @@ end
 
 local function floatFrame(item, area)
     if item.zoom then return area end
-    local f = item.floatFrame or item.original
-    local w = math.min(area.w, f.w)
-    local h = math.min(area.h, f.h)
-    local x, y = f.x, f.y
+    local x, y, w, h
     if item.summoned then
         local size = item.popupSize
         w = size and math.min(area.w, size.w) or math.floor(area.w * 0.8)
         h = size and math.min(area.h, size.h) or math.floor(area.h * 0.85)
         x, y = area.x + math.floor((area.w - w) / 2), area.y + math.floor((area.h - h) / 2)
+    else
+        -- Scale from the last user-set frame, not an already rounded transfer.
+        item.floatArea = item.floatArea or area
+        local f, source = item.floatFrame or item.original, item.floatArea
+        local sx, sy = area.w / source.w, area.h / source.h
+        w = math.min(area.w, math.floor(f.w * sx + 0.5))
+        h = math.min(area.h, math.floor(f.h * sy + 0.5))
+        x = area.x + math.floor((f.x - source.x) * sx + 0.5)
+        y = area.y + math.floor((f.y - source.y) * sy + 0.5)
     end
     return { x = math.max(area.x, math.min(x, area.x + area.w - w)),
         y = math.max(area.y, math.min(y, area.y + area.h - h)), w = w, h = h }
@@ -82,8 +88,19 @@ local function cancelCheck(item)
     if item.check then item.check:stop(); item.check = nil end
 end
 
-local function place(item, frame)
-    if equal(item.placed, frame) then return end
+function Placement.windowMoved(item)
+    if not item.floating or item.summoned or item.zoom or item.check or not item.placedArea then return end
+    local frame = item.window:frame()
+    if frame and not equal(item.placed, frame) then
+        item.floatFrame, item.floatArea = frame, item.placedArea
+        item.placed = frame
+    end
+end
+
+local function place(item, frame, area)
+    local previous, previousArea = item.placed, item.placedArea
+    item.placedArea = area
+    if equal(previous, frame) then return end
     cancelCheck(item)
     if frame.w then
         item.window:setFrame(frame, 0)
@@ -99,6 +116,18 @@ local function place(item, frame)
         item.window:setTopLeft(frame)
     end
     item.placed = frame
+    if area and not item.summoned and (previousArea ~= area or not previous
+        or previous.w ~= frame.w or previous.h ~= frame.h) then
+        -- macOS can constrain a resize to the old screen. Retry once after the move.
+        item.check = hs.timer.doAfter(0.1, function()
+            item.check = nil
+            if item.placed ~= frame or item.window:id() ~= item.id then return end
+            local actual = item.window:frame()
+            if actual and not equal(actual, frame) then
+                item.window:setFrameWithWorkarounds(frame, 0)
+            end
+        end)
+    end
     return true
 end
 
@@ -119,7 +148,7 @@ function Placement.verifySummon(item)
         -- The edit popup can be taller than requested due to Rex's minimum size.
         if not centered or (not item.popupSize and (actual.w ~= target.w or actual.h ~= target.h)) then
             item.placed = nil
-            place(item, target)
+            place(item, target, item.placedArea)
         end
         if delays[attempt] then
             item.check = hs.timer.doAfter(delays[attempt], function() check(attempt + 1) end)
@@ -153,7 +182,8 @@ function Placement.apply(desktop, windows)
         if not visible[item] then place(item, corner) end
     end
     for item, frame in pairs(visible) do
-        if place(item, frame) and item.summoned then Placement.verifySummon(item) end
+        local display = desktop:displayFor(item.workspace)
+        if place(item, frame, display.area) and item.summoned then Placement.verifySummon(item) end
     end
     for space in pairs(folded) do stackPreviews(space, visible) end
 end

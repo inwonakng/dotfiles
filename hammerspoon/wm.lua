@@ -356,6 +356,9 @@ local function bindKeys()
         bind(shift, key, function(_, item)
             if item and #desktop.displays > 1 then switch(desktop:adjacent(step).space, true) end
         end)
+        bind(ctrl, key, function(_, item)
+            if desktop:swapAdjacent(step) then selectItem(item) end
+        end)
     end
     for key, vector in pairs({ h = {-1, 0}, j = {0, 1}, k = {0, -1}, l = {1, 0} }) do
         local dx, dy = table.unpack(vector)
@@ -516,10 +519,7 @@ function M.start()
     filter:subscribe(wf.windowTitleChanged, titleChanged)
     filter:subscribe(wf.windowMoved, function(win)
         local item = windows[win:id()]
-        if item and item.placed and item.placed.w and item.floating and not item.zoom and not item.summoned then
-            item.floatFrame = win:frame()
-            item.placed = item.floatFrame
-        end
+        if item then Placement.windowMoved(item) end
     end)
     screenWatcher = hs.screen.watcher.new(updateScreens):start()
     reconcile()
