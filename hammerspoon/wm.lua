@@ -140,7 +140,7 @@ local function render(selecting)
     if resizing and (resizing.item ~= current():latest() or resizing.item.column ~= resizing.column) then
         finishResize()
     end
-    local raised = Placement.apply(desktop, windows)
+    local raised = Placement.apply(desktop, windows, render)
     Hud.refresh(desktop, resizing)
     if checkpoint then checkpoint:start() end
     if debugging then

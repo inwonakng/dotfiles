@@ -124,10 +124,15 @@ local function floatFrame(item, area)
         y = math.max(area.y, math.min(y, area.y + area.h - h)), w = w, h = h }
 end
 
-function Placement.invalidate(item)
+local function cancelRequest(item)
     local request = item.placement
     if request and request.check then request.check:stop() end
     item.placement = nil
+end
+
+function Placement.invalidate(item)
+    cancelRequest(item)
+    item.scrollFit = nil
 end
 
 local function matches(item, target, actual)
@@ -199,6 +204,12 @@ local function verify(item, request)
                     return
                 end
                 request.fitted = fitted
+                if fitted.w < request.target.w and not item.zoom and not item.scrollFit
+                    and item.workspace.mode == "scrolling" then
+                    item.scrollFit = { target = request.target, size = fitted }
+                    request.reflow()
+                    if item.placement ~= request then return end
+                end
                 if equal(fitted, actual) then return end
                 writeFrame(item, fitted, true, true)
             end
@@ -227,11 +238,11 @@ local function prepare(batch, item, frame, area, recheck)
         moveOnly = actual and actual.w == frame.w and actual.h == frame.h })
 end
 
-local function commit(batch)
+local function commit(batch, reflow)
     for _, change in ipairs(batch) do
         local item = change.item
-        Placement.invalidate(item)
-        item.placement = { target = change.frame, area = change.area }
+        cancelRequest(item)
+        item.placement = { target = change.frame, area = change.area, reflow = reflow }
         if change.write then writeFrame(item, change.frame, false, change.moveOnly) end
     end
     -- Start the settling period only after the whole batch has landed.
@@ -247,7 +258,7 @@ function Placement.verify(item)
     if not request or not request.area or item.zoom then return end
     local batch = {}
     prepare(batch, item, request.target, request.area, true)
-    commit(batch)
+    commit(batch, request.reflow)
 end
 
 function Placement.windowMoved(item)
@@ -300,7 +311,7 @@ local function prepareIncoming(batch, display, visible)
     end
 end
 
-function Placement.apply(desktop, windows)
+function Placement.apply(desktop, windows, reflow)
     -- Keep one pixel at an outside corner so macOS will accept the move.
     local corner
     local visible, folded = {}, {}
@@ -339,7 +350,7 @@ function Placement.apply(desktop, windows)
         end)
     end
     for _, change in ipairs(outgoing) do table.insert(batch, change) end
-    commit(batch)
+    commit(batch, reflow)
     local raised = {}
     for _, display in ipairs(desktop.displays) do stack(display, visible, folded[display.space], raised) end
     return raised

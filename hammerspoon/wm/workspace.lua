@@ -172,26 +172,45 @@ function Workspace:frames(area)
     if not anchor then return frames end
     if anchor.zoom then frames[anchor] = area; return frames end
     if self.mode == "bsp" then return self.bsp:frames(area) end
-    local gap, x = config.layout.gap, 0
-    local function width(column) return math.floor(area.w * column.width) end
-    local visible, before = {}, true
+    local gap = config.layout.gap
+    local visible, offset, x = {}, 0, 0
     for _, column in ipairs(self.columns) do
         local rows = self:available(column)
         if #rows > 0 then
-            rows.width = column.width
+            -- Keep the preferred width for future resizes. A stack only shrinks
+            -- as far as its widest visible row allows.
+            local preferred = math.floor(area.w * column.width)
+            local step = (area.h + gap) / #rows
+            rows.width = 0
+            for row, item in ipairs(rows) do
+                local y = math.floor((row - 1) * step)
+                local h = math.floor(row * step) - y - gap
+                local fit = item.scrollFit
+                local w = preferred
+                if fit and (fit.target.w ~= preferred or fit.target.h ~= h) then
+                    item.scrollFit, fit = nil, nil
+                end
+                if fit then
+                    w = fit.size.w
+                    y = y + math.floor((h - fit.size.h) / 2)
+                    h = fit.size.h
+                end
+                rows.width = math.max(rows.width, w)
+                rows[row] = { item = item, y = area.y + y, w = w, h = h }
+            end
+            if column == anchor.column then x = area.x + math.floor((area.w - rows.width) / 2) - offset end
+            offset = offset + rows.width + gap
             table.insert(visible, rows)
-            if column == anchor.column then before = false end
-            if before then x = x - width(column) - gap end
         end
     end
-    x = x + area.x + math.floor((area.w - width(anchor.column)) / 2)
     for _, column in ipairs(visible) do
-        local w = width(column)
+        local w = column.width
         if x + w > area.x and x < area.x + area.w then
-            local step = (area.h + gap) / #column
-            for row, item in ipairs(column) do
-                local y = math.floor((row - 1) * step)
-                frames[item] = { x = x, y = area.y + y, w = w, h = math.floor(row * step) - y - gap }
+            for _, row in ipairs(column) do
+                local left = x + math.floor((w - row.w) / 2)
+                if x < area.x then left = x + w - row.w
+                elseif x + w > area.x + area.w then left = x end
+                frames[row.item] = { x = left, y = row.y, w = row.w, h = row.h }
             end
         end
         x = x + w + gap
