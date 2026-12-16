@@ -1,4 +1,5 @@
 local Desktop = require("wm.desktop")
+local Layout = require("wm.layout")
 local Placement = require("wm.placement")
 local rules = require("wm.rules")
 local Rex = require("rex.summon")
@@ -12,8 +13,8 @@ local desktop, windows, keys
 local filter, refresh, screenWatcher, indicator, picker
 local resolving, guard
 local pending = {}
-local savedKey = "localWM.rexSummons"
-local saved = {}
+local savedKey, layoutKey = "localWM.rexSummons", "localWM.layout"
+local saved, layout, ready
 local debugging = false
 
 local function matchRules(bundle, app, title)
@@ -52,6 +53,48 @@ local function render()
     indicator:update(labels)
 end
 
+-- Safari can briefly focus the requested window, then restore its old main
+-- window when app activation finishes. Keep that fallback out of focus history.
+local activation
+local function cancelActivation()
+    if not activation then return end
+    activation.input:stop()
+    activation.timeout:stop()
+    activation = nil
+end
+
+local function expectFocus(item)
+    cancelActivation()
+    if not item then return end
+    local types = hs.eventtap.event.types
+    local input = hs.eventtap.new({ types.keyDown, types.leftMouseDown, types.rightMouseDown,
+        types.otherMouseDown }, function()
+        cancelActivation()
+        return false
+    end):start()
+    if not input:isEnabled() then input:stop(); return end
+    activation = { target = item, input = input, retries = 2,
+        timeout = hs.timer.doAfter(0.3, cancelActivation) }
+end
+
+local function resolveFocus(observed)
+    if not activation then return observed end
+    local target = activation.target
+    if windows[target.id] ~= target or current().recent[1] ~= target or not activation.input:isEnabled()
+        or (observed and observed.pid ~= target.pid) then
+        cancelActivation()
+        return observed
+    end
+    if not observed or observed == target then return observed end
+    if activation.retries == 0 then cancelActivation(); return observed end
+    activation.retries = activation.retries - 1
+    -- The application is already active. Reactivating it can repeat the bounce.
+    target.window:becomeMain()
+    target.window:raise()
+    refresh:start()
+    return target
+end
+
 local function activate(item)
     if not item then
         -- An empty workspace must not send keystrokes to a parked window.
@@ -73,6 +116,7 @@ local function activate(item)
 end
 
 local function selectItem(item)
+    expectFocus(item)
     if item then
         desktop:show(item.workspace)
         item.workspace:select(item)
@@ -107,11 +151,11 @@ local function track(win, summoned)
         if target then
             item.floating, item.summoned, item.popupSize = true, target, record.popupSize
             local space = desktop.spaces[record.workspace]
-            if space then space:add(item, false) end
+            if space and not Layout.restoreWindow(layout, desktop, item) then space:add(item, false) end
             return item
         end
     end
-    if not summoned then
+    if not summoned and not Layout.restoreWindow(layout, desktop, item) then
         local space = desktop.spaces[rule.workspace]
         if not space then
             local screen = win:screen()
@@ -144,10 +188,11 @@ local function reconcile()
         if not present[id] and not (item.awaitingFilter and item.window:isVisible()) then
             if item.workspace then item.workspace:remove(item) end
             windows[id] = nil
+            if layout.windows then layout.windows[tostring(id)] = nil end
             Placement.release(item)
         end
     end
-    local item = focused()
+    local item = resolveFocus(focused())
     if before and not windows[before.id] and current().recent[1] then
         selectItem(current().recent[1])
         return
@@ -162,6 +207,7 @@ local function reconcile()
 end
 
 local function updateScreens()
+    cancelActivation()
     local screens = {}
     for _, screen in ipairs(hs.screen.allScreens()) do
         table.insert(screens, { id = screen:getUUID(), name = screen:name(),
@@ -430,6 +476,8 @@ function M.start()
     assert(#hs.application.applicationsForBundleID("git.acsandmann.rift") == 0, "Stop Rift before starting wm")
     desktop, windows, keys = Desktop.new(), {}, {}
     saved = hs.settings.get(savedKey) or {}
+    layout = hs.settings.get(layoutKey) or {}
+    Layout.restoreDisplays(layout, desktop)
     for index, rule in ipairs(rules) do
         local message = "Invalid wm/rules.lua entry " .. index
         assert(rule.app or rule.bundle or rule.title, message)
@@ -461,11 +509,13 @@ function M.start()
     end)
     screenWatcher = hs.screen.watcher.new(updateScreens):start()
     reconcile()
+    ready = true
 end
 
 function M.stop()
     if not desktop then return end
     pending = {}
+    cancelActivation()
     if guard then guard:stop() end
     jobs.stop()
     if screenWatcher then screenWatcher:stop() end
@@ -474,8 +524,8 @@ function M.stop()
     for _, key in ipairs(keys) do key:delete() end
     if picker then picker:stop() end
     if indicator then indicator:delete() end
-    -- Keep only the Rex identities, not a snapshot of the tiled layout. A
-    -- missing workspace means the window was parked when Hammerspoon quit.
+    local snapshot = ready and Layout.capture(desktop)
+    -- Parked Rex windows have no workspace, so keep their identities separately.
     local records = {}
     for _, item in pairs(windows) do
         if item.summoned then
@@ -485,8 +535,11 @@ function M.stop()
         local ok, err = pcall(Placement.release, item)
         if not ok then log.w(tostring(err)) end
     end
-    hs.settings.set(savedKey, records)
-    desktop = nil
+    if ready then
+        hs.settings.set(savedKey, records)
+        hs.settings.set(layoutKey, snapshot)
+    end
+    desktop, ready = nil, false
 end
 
 return M
