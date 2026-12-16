@@ -53,7 +53,7 @@ for index = 1, 9 do
 end
 leader(".", "client.tab.move.forward")
 leader(",", "client.tab.move.backward")
-leader("shift+r", "client.tab.rename")
+leader("shift+r", "rename_tab")
 leader("w", "client.sidebar.toggle") -- show/hide the vertical tab sidebar
 leader("/", "client.sidebar.filter.focus") -- focus the sidebar's tab filter
 -- cmd+[ / cmd+]: focus history across tabs and sessions (replaces Rex's

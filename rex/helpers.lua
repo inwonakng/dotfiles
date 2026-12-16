@@ -71,6 +71,28 @@ local function block_cwd(ctx)
   if ok2 and p.foreground then return p.foreground.cwd end
 end
 
+rex.action{
+  name = "rename_tab",
+  title = "Rename Tab (Suggest Folder Name)",
+  category = "Dotfiles",
+  run = function(ctx)
+    local cwd = block_cwd(ctx)
+    local folder = cwd and cwd:match("([^/]+)/*$")
+    if not folder then
+      rex.client.queue("client.tab.rename")
+      return
+    end
+    local cur = current_window(view(ctx.session_id), ctx)
+    if not cur then error("no current tab", 0) end
+    local name = rex.ui.input{ title = "Rename tab", placeholder = folder, confirm = "Rename" }
+    if name == nil then return end
+    call("session.set_window_label", {
+      session_id = ctx.session_id, window_id = cur.window_id,
+      label = name == "" and folder or name,
+    })
+  end,
+}
+
 local function shell_block(opts, label)
   return { block = { flavor = SHELL, options = opts or {}, label = label } }
 end
