@@ -24,7 +24,7 @@ function start() {
   const current = () => desktop.active.space
   const save = () => hs.userdefaults.set(key, JSON.stringify(desktop.capture(windows)))
   const checkpoint = debounce(0.1, save), refresh = debounce(0.02, () => reconcile())
-  const menu = hs.menubar.create()
+  const indicator = require('./wm/indicator').create()
   let activation, resolving, debugging = false, controls, picker
 
   function focused() {
@@ -69,8 +69,7 @@ function start() {
     controls?.refresh()
     checkpoint()
     if (debugging) console.log(`${desktop.active.name}:${current().name} focus=${target?.id} columns=${current().columns.length}`)
-    menu.title = desktop.displays.map(d => `${d.space.mode === 'bsp' ? '◫' : '▥'} ${d.space.name}`).join('  |  ')
-    menu.setTooltip(desktop.displays.map(d => `${d.name}: ${d.space.mode} · ${d.space.name}`).join('\n'))
+    indicator.update(desktop.displays)
     if (activation) for (const item of raised) activation.raised.add(item)
     else if (!selecting && raised.size && target) expectFocus(target, raised)
     return raised
@@ -202,6 +201,7 @@ function start() {
     picker?.cancel()
     controls?.hide()
     desktop.update(displays, hs.screen.main()?.uuid)
+    indicator.refresh(desktop.displays)
     for (const item of windows.values()) placement.invalidate(item)
     reconcile(true)
   }
@@ -321,7 +321,7 @@ function start() {
     cancelActivation()
     picker?.stop()
     controls?.stop()
-    menu.destroy()
+    indicator.destroy()
     try { if (desktop.active) save() } finally {
       for (const item of windows.values()) {
         try { placement.release(item) } catch (error) { console.warn(String(error)) }
