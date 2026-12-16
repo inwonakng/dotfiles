@@ -44,7 +44,7 @@ local function centerColumn(space, anchor)
 end
 
 -- On shared edges macOS cannot clip previews, so nearer columns cover
--- farther ones. Elsewhere only the float/tile boundary matters.
+-- farther ones. Only the focused float needs to stay above the tiles.
 local function stack(display, visible, folded, raised)
     local space = display.space
     local front = space.recent[1]
@@ -63,15 +63,7 @@ local function stack(display, visible, folded, raised)
             end
         end
     end
-    if front.floating then
-        layers[-1] = {}
-        for _, item in ipairs(space.recent) do
-            if item.floating then
-                rank[item.id] = -1
-                table.insert(layers[-1], item)
-            end
-        end
-    end
+    if front.floating then rank[front.id] = -1 end
     local repair, buried = inversions(rank)
     if not repair then display.refused = nil; return end
     local function raise(item)
@@ -81,7 +73,7 @@ local function stack(display, visible, folded, raised)
     end
     -- Peers at the repair depth can stay put. Nearer layers must go back on top.
     local plan = {}
-    for level = repair, -1, -1 do
+    for level = repair, 0, -1 do
         local layer = layers[level] or {}
         for i = #layer, 1, -1 do
             local item = layer[i]
