@@ -9,7 +9,7 @@ module.exports = {
   },
 
   displays: {
-    // Option+Ctrl+D, then press the display number to copy its UUID.
+    // Ctrl-W d, then press the display number to copy its UUID.
     // desk: "PASTE-UUID-HERE",
   },
 

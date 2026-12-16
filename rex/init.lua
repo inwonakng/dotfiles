@@ -10,21 +10,20 @@
 require("helpers") -- custom actions ported from ../tmux/scripts
 
 ---------------------------------------------------------------------------
--- Leader key, mirroring the tmux prefix (C-w) in ../tmux/tmux.conf.shared.
--- C-w enters the one-shot "leader" mode; the next key runs one action.
+-- Ctrl-Space enters the one-shot leader mode.
 -- Exclusive: keys the mode doesn't bind do nothing instead of reaching the
 -- shell. Escape cancels.
 ---------------------------------------------------------------------------
 
 rex.mode("leader", { exclusive = true })
-rex.bind("ctrl+w", "client.mode.enter", { name = "leader", once = true })
+rex.bind("ctrl+space", "client.mode.enter", { name = "leader", once = true })
 
 local function leader(key, action, args)
   rex.bind("leader/" .. key, action, args)
 end
 
--- C-w C-w sends C-w to the terminal (tmux send-prefix).
-leader("ctrl+w", "pane.send_key", { key = "ctrl+w" })
+-- Repeat the prefix to reach nested tmux.
+leader("ctrl+space", "pane.send_key", { key = "ctrl+space" })
 leader("shift+;", "client.palette.toggle") -- like tmux's ':' prompt
 
 -- Panes
@@ -68,8 +67,8 @@ leader("ctrl+n", "session.next")
 leader("ctrl+p", "session.previous")
 rex.bind("ctrl+cmd+[", "session.previous")
 rex.bind("ctrl+cmd+]", "session.next")
-leader("shift+,", "move_session", { direction = "previous" }) -- C-w <
-leader("shift+.", "move_session", { direction = "next" }) -- C-w >
+leader("shift+,", "move_session", { direction = "previous" })
+leader("shift+.", "move_session", { direction = "next" })
 leader("shift+s", "session.rename")
 leader("s", "session.switch")
 
@@ -77,20 +76,6 @@ leader("s", "session.switch")
 leader("v", "pane.copy_mode.enter")
 leader("shift+p", "pane.paste")
 leader("shift+v", "edit_scrollback")
-
--- The Mac owns the floating windows, even when the current pane is remote.
-for key, target in pairs{ a = "agents", q = "scratch", c = "chat" } do
-  local name = "summon_" .. target
-  local url = "hammerspoon2://rex-summon?target=" .. target
-  rex.action{
-    name = name, title = "Summon Rex Window: " .. target, category = "Dotfiles",
-    run = function()
-      local result = rex.exec({ "/usr/bin/open", "-g", url })
-      if not result or not result.ok then error("Could not reach Hammerspoon", 0) end
-    end,
-  }
-  leader(key, name)
-end
 
 -- Resize mode (leader r): hjkl/arrows resize until Escape, q or C-c.
 rex.mode("resize", { exclusive = true })

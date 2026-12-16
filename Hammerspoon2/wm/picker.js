@@ -22,7 +22,7 @@ function packRows(sizes, maxWidth) {
   return { rows, cards }
 }
 
-function arrange(sizes, area, all) {
+function arrange(sizes, area, all, persistent) {
   const cardH = 148 + (all ? 16 : 0), available = area.w - padding * 2 - 24, comfortable = Math.min(856, available)
   const rowLimit = Math.max(1, Math.min(maxRows, Math.floor((area.h - headerH - footerH - 24 + gap) / (cardH + gap))))
   let layout = packRows(sizes, comfortable)
@@ -34,6 +34,7 @@ function arrange(sizes, area, all) {
     page.width = Math.max(page.width, row.width + padding * 2)
   })
   pages.forEach((page, p) => {
+    if (persistent) page.width = Math.max(page.width, Math.min(320, available))
     page.height = page.rows.length * (cardH + gap) - gap + headerH + footerH
     page.rows.forEach((row, r) => row.items.forEach(index => {
       const card = cards[index]
@@ -62,7 +63,7 @@ function start(desktop, focused, select) {
   function cancel() {
     if (!session) return
     session.layer?.destroy()
-    session.release.stop()
+    session.release?.stop()
     session.redraw?.stop()
     session = undefined
   }
@@ -94,6 +95,7 @@ function start(desktop, focused, select) {
     const name = desktop.active.space.name
     const heading = all ? 'All workspaces' : w < 240 ? name : 'Workspace ' + name
     const hint = invalid ? `No window ${digits}` : digits ? `Go to: ${digits}`
+      : s.persistent ? 'hjkl / Tab · number · Enter to select · q / Esc to cancel'
       : w < 240 ? 'hjkl · Tab · Esc' : 'Tab or H J K L · number · Esc'
     const elements = [box(0, 0, w, h),
       text(heading, padding, 4, w - padding * 2, headerH - 8, 12, undefined, 'left'),
@@ -130,7 +132,7 @@ function start(desktop, focused, select) {
     s.layer ||= canvas(position)
     s.layer.setFrame(position).replaceElements(elements).show()
   }
-  function open(all, backwards) {
+  function open(all, backwards, persistent = false) {
     const current = desktop.active.space, spaces = [current]
     if (all) for (const name of workspaces.names) if (name !== current.name) spaces.push(desktop.spaces[name])
     const entries = spaces.flatMap(space => space.recent.filter(item => !item.inactive))
@@ -138,9 +140,9 @@ function start(desktop, focused, select) {
     const area = desktop.active.area
     const sizes = entries.map(item => { try { return item.window.frame } catch { return { w: 0, h: 0 } } })
     const index = backwards ? entries.length - 1 : entries[0] === focused() ? 1 % entries.length : 0
-    const s = session = { entries, area, all, index, layout: arrange(sizes, area, all), digits: '',
+    const s = session = { entries, area, all, index, persistent, layout: arrange(sizes, area, all, persistent), digits: '',
       requested: new Set(), icons: new Map(), capture: hs.permissions.checkScreenRecording() }
-    s.release = hs.timer.doEvery(0.02, () => {
+    if (!persistent) s.release = hs.timer.doEvery(0.02, () => {
       if (!tap.isEnabled()) cancel()
       else if (!hs.eventtap.currentModifiers().includes('cmd')) finish()
     })
@@ -170,24 +172,37 @@ function start(desktop, focused, select) {
   const tap = watch([...presses, 'keyUp', 'flagsChanged'], (e, type) => {
     if (type === 'keyUp') return held.delete(e.keyCode)
     if (type === 'flagsChanged') {
-      if (session && !e.flags.includes('cmd')) finish()
+      if (session && !session.persistent && !e.flags.includes('cmd')) finish()
       return false
     }
-    if (type !== 'keyDown') { cancel(); return false }
+    if (type !== 'keyDown') {
+      if (!session?.persistent) cancel()
+      return false
+    }
     const flags = e.flags, ctrl = flags.includes('ctrl'), shift = flags.includes('shift')
     const key = hs.keycodes.names[e.keyCode], digit = /^\d$/.test(key)
+    if (held.has(e.keyCode) && (digit || !session)) return true
+    const navigate = ['tab', 'h', 'j', 'k', 'l', 'delete'].includes(key) || digit && !shift
     if (session && key === 'escape') { cancel(); held.add(e.keyCode); return true }
-    const navigate = session && (['h', 'j', 'k', 'l', 'delete'].includes(key) || digit && !shift)
-    if (!flags.includes('cmd') || flags.includes('alt') || (ctrl && session && !session.all) || (key !== 'tab' && !navigate)) {
+    if (session?.persistent) {
+      held.add(e.keyCode)
+      if (flags.includes('cmd') || flags.includes('alt') || ctrl) return true
+      if (key === 'q') cancel()
+      else if (key === 'return' || key === 'padenter') {
+        if (!session.digits || session.entries[Number(session.digits) - 1]) finish()
+      } else if (navigate) move(key, shift)
+      return true
+    }
+    if (!flags.includes('cmd') || flags.includes('alt') || (ctrl && session && !session.all) ||
+        (session ? !navigate : key !== 'tab')) {
       cancel()
       return false
     }
-    if (digit && held.has(e.keyCode)) return true
     held.add(e.keyCode)
     if (session) move(key, shift)
     else open(ctrl, shift)
     return true
   })
-  return { cancel, stop() { cancel(); unwatch(tap) } }
+  return { open: all => open(all, false, true), active: () => !!session, cancel, stop() { cancel(); unwatch(tap) } }
 }
 module.exports = { start }

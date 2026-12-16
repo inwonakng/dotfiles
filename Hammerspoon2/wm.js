@@ -17,7 +17,7 @@ function matchRules(win) {
   return result
 }
 
-function start() {
+function start(reload) {
   const key = 'localWM.layout'
   const saved = JSON.parse(hs.userdefaults.get(key) || '{}')
   const desktop = new Desktop(saved), windows = new Map()
@@ -316,9 +316,9 @@ function start() {
     hs.power.on('systemDidWake', screens)
     hs.power.on('screensDidWake', screens)
     screens()
-    controls = require('./wm/controls').start(desktop, select, render, inspect)
     try { picker = require('./wm/picker').start(desktop, focused, select) }
     catch (error) { console.error(String(error)); notice('Window picker unavailable') }
+    controls = require('./wm/controls').start(desktop, { select, render, inspect, reload, summon, picker })
   } catch (error) { stop(); throw error }
   return { inspect, status, reconcile: screens, debug: enabled => debugging = !!enabled, summon, stop,
     parkPopup: (win, valid) => enqueue(() => {

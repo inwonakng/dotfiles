@@ -201,10 +201,14 @@ class Bsp {
     }
   }
 
+  canExtract(item, dx, dy) {
+    if (!visibleParent(item.leaf)) return false
+    return this.root.axis !== (dx ? 'x' : 'y') || (dx + dy < 0 ? this.root.first : this.root.second) !== item.leaf
+  }
+
   extract(item, dx, dy) {
-    if (!visibleParent(item.leaf)) return
+    if (!this.canExtract(item, dx, dy)) return
     const axis = dx ? 'x' : 'y', before = dx + dy < 0
-    if (this.root.axis === axis && (before ? this.root.first : this.root.second) === item.leaf) return
     this.remove(item)
     this.root = before ? split(leaf(item), this.root, axis) : split(this.root, leaf(item), axis)
   }

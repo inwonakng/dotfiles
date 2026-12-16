@@ -1,8 +1,6 @@
-const { watch, unwatch } = require('./input')
 const { notice } = require('./overlay')
 const appID = 'com.superlogical.rex'
 const rex = '/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex'
-const targets = { a: 'agents', q: 'scratch', c: 'chat' }
 const remembered = new Map(), editor = 'hs-edit-popup'
 const matches = (title, label) => title === label || title?.endsWith(' - ' + label)
 const sleep = seconds => new Promise(resolve => hs.timer.doAfter(seconds, resolve))
@@ -159,36 +157,4 @@ async function closePopup(wm, popup) {
   }
 }
 
-function start(wm) {
-  let pending
-  const swallowed = new Set()
-  const summon = target => wm.summon(target).catch(error => {
-    console.error(String(error))
-    notice(`Cannot summon ${target}: ${String(error).slice(0, 100)}`)
-  })
-  hs.urlevent.bind('rex-summon', (_, params) => {
-    if (Object.values(targets).includes(params.target)) summon(params.target)
-  })
-  const tap = watch(['keyDown', 'keyUp'], (event, type) => {
-    const code = event.keyCode
-    if (type === 'keyUp') return swallowed.delete(code)
-    if (swallowed.has(code)) return true
-    const flags = event.flags, plain = !flags.some(f => ['cmd', 'alt', 'shift', 'fn'].includes(f))
-    const leader = plain && flags.includes('ctrl') && code === hs.keycodes.map.w
-    if (!pending && !leader) return false
-    const app = hs.application.frontmost()
-    const armed = pending && pending.pid === app?.pid && Date.now() < pending.deadline
-    pending = undefined
-    if (!app || app.bundleID === appID) return false
-    if (armed) {
-      if (leader) return false
-      const target = plain && !flags.includes('ctrl') && targets[hs.keycodes.names[code]]
-      if (target) hs.timer.doAfter(0, () => summon(target))
-    } else if (leader) pending = { pid: app.pid, deadline: Date.now() + 2000 }
-    else return false
-    swallowed.add(code)
-    return true
-  })
-  return { stop() { unwatch(tap); hs.urlevent.bind('rex-summon', null) } }
-}
-module.exports = { start, restore, resolve, appID, showing, openPopup, closePopup, sleep }
+module.exports = { restore, resolve, appID, showing, openPopup, closePopup, sleep }

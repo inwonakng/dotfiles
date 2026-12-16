@@ -1,12 +1,13 @@
 const { workspaces, layout } = require('./config')
 const { watch, unwatch, presses } = require('../input')
 const { panel, notice, pretty, jsonPanel } = require('../overlay')
+const { menu } = require('./hud')
 const directions = [['h', -1, 0], ['j', 0, 1], ['k', 0, -1], ['l', 1, 0]]
 
-function start(desktop, select, render, inspect) {
+function start(desktop, { select, render, inspect, reload, summon, picker }) {
   const keys = [], resize = hs.hotkey.createModal()
   const current = () => desktop.active.space
-  let panels = [], resizing, modal, dismiss
+  let panels = [], resizing, modal, leader, delay
   function clear() {
     for (const canvas of panels) canvas.destroy()
     panels = []
@@ -15,8 +16,8 @@ function start(desktop, select, render, inspect) {
     clear()
     modal?.destroy()
     modal = undefined
-    unwatch(dismiss)
-    dismiss = undefined
+    delay?.stop()
+    delay = leader = undefined
     if (resizing) resize.exit()
     resizing = undefined
   }
@@ -58,35 +59,99 @@ function start(desktop, select, render, inspect) {
       panels.push(panel([`Resize ${space.name} · ${space.mode} · ${Math.round(width * 100)}% wide`,
         bsp ? 'H J K L expand · Shift to shrink' : 'H narrower · L wider',
         'Return or Q to accept · Esc to cancel'], area, 380, true))
-    } else if (dismiss) {
+    } else if (leader && !delay) {
       clear()
-      const available = directions.filter(([, x, y]) => item && space.neighbor(item, x, y, area)).map(([k]) => k.toUpperCase())
-      panels.push(panel([`Workspace ${space.name} · ${space.mode} · ${item?.appName || 'Empty'}`,
-        `Alt + H J K L: focus (available: ${available.join(' ') || 'none'})`,
-        'Add Shift to move, Ctrl to join' + (bsp ? ', Ctrl Shift to extract' : ''),
-        'Alt Ctrl R: resize · Alt Ctrl B: balance or reset width',
-        bsp ? 'Alt \\: rotate split' : 'Alt Ctrl E: detach row · Alt Shift -/=: adjust width',
-        'Alt Z: zoom · Alt F: switch layer · Alt Shift F: toggle float',
-        `Alt + ID: switch · Add Shift to send · ${workspaces.names}`,
-        'Alt Tab: previous · Alt [ / ]: display · Add Ctrl to swap',
-        'Alt Ctrl 1 / 2: scrolling / BSP · Alt Ctrl D: identify displays',
-        'Alt Shift D: inspect focused window',
-        'Alt Ctrl Shift R: reload · Alt Shift /: guide · Esc to dismiss'], area, 590))
+      const { title, groups, footer } = commands()
+      panels.push(menu(desktop.active, title, leader, groups, footer))
     }
   }
-  function guide() {
-    if (dismiss) return hide()
-    hide()
-    dismiss = watch(presses, (event, type) => {
-      const escape = type === 'keyDown' && event.keyCode === hs.keycodes.map.escape
-      if (type !== 'keyDown' || escape || event.flags.includes('cmd')) hide()
-      return escape
-    })
-    refresh()
+
+  function commands() {
+    const { space, area } = desktop.active, item = space.latest(), bsp = space.mode === 'bsp'
+    const tiled = !!item?.column, split = bsp && space.recent.filter(i => !i.inactive && i.column).length > 1
+    const row = (key, label, run, enabled = true, active = false) => ({ key, label, run, enabled, active })
+    const group = (title, ...rows) => ({ title, rows })
+    const submenu = (key, label, enabled = true) => ({ key, label, enabled, submenu: true })
+    const join = [], extract = []
+    if (tiled) for (const [key, x, y] of directions) {
+      const edge = { h: 'Left', j: 'Down', k: 'Up', l: 'Right' }[key]
+      if ((bsp || x) && space.neighbor(item, x, y, area)) {
+        join.push(row(key, edge, () => { space.join(item, x, y, area); render() }))
+      }
+      if (bsp && space.bsp.canExtract(item, x, y)) {
+        extract.push(row(key, edge, () => { space.bsp.extract(item, x, y); render() }))
+      }
+    }
+    if (leader === 'C-w s' || leader === 'C-w e') {
+      const stack = leader === 'C-w s'
+      return { title: stack ? 'Stack' : 'Extract', groups: [group('Direction', ...(stack ? join : extract))] }
+    }
+    if (leader === 'C-w ?') return { title: 'Shortcuts', groups: [
+      group('Windows', row('Alt hjkl', 'Focus'), row('Alt Shift hjkl', 'Move'), row('Alt f', 'Switch layer'),
+        row('Alt z', 'Zoom'), row('Alt e', 'Finder'), row('Alt Shift d', 'Inspect'), row('C-w C-w', 'Send Ctrl-W'),
+        bsp ? row('Alt \\', 'Rotate split') : row('Alt Shift -/=', 'Width')),
+      group('Workspaces', row('Alt ID', 'Switch'), row('Alt Shift ID', 'Send'), row('Alt Tab', 'Previous'),
+        row('Alt [ ]', 'Display'), row('Alt Shift [ ]', 'Send to display'), row('Alt Ctrl [ ]', 'Swap displays'),
+        row('Cmd Tab', 'Windows'), row('Ctrl Cmd Tab', 'All windows')),
+    ] }
+    const mode = (key, name, label) => row(key, label, () => { space.setMode(name); render() }, true, space.mode === name)
+    const popup = (key, label, target) => row(key, label, () => summon(target).catch(error => {
+      console.error(String(error))
+      notice('Cannot summon ' + target + ': ' + String(error).slice(0, 100))
+    }))
+    return { title: 'Window manager', groups: [
+      group('Windows', row('tab', 'All windows', () => picker.open(true), !!picker),
+        row('w', 'Workspace windows', () => picker.open(false), !!picker && !!item),
+        row('r', 'Resize', () => startResize(item), tiled && !item.zoom && (!bsp || split)),
+        row('f', item?.floating ? 'Tile window' : 'Float window', () => toggleFloat(space, item), !!item),
+        row('z', item?.zoom ? 'Unzoom' : 'Zoom', () => zoom(space, item), !!item)),
+      group('Layout', row('b', bsp ? 'Balance' : 'Reset width', () => {
+        if (bsp) space.bsp.balance(area)
+        else item.column.width = space.defaultWidth
+        render()
+      }, bsp ? split : tiled), submenu('s', 'Stack…', !!join.length),
+      bsp ? submenu('e', 'Extract…', !!extract.length) : row('e', 'Detach row', () => {
+        space.move(item, 1, 0, area); render()
+      }, item?.column?.length > 1), mode('1', 'scrolling', 'Scrolling'), mode('2', 'bsp', 'BSP')),
+      group('Rex', popup('a', 'Agents', 'agents'), popup('q', 'Scratch', 'scratch'), popup('c', 'Chat', 'chat')),
+    ], footer: [row('R', 'Reload', reload), row('d', 'Displays', identify), submenu('?', 'All shortcuts')] }
   }
+
+  // Let the second Ctrl-W pass through unchanged, including its key-up.
+  const held = new Set()
+  const tap = watch([...presses, 'keyUp'], (event, type) => {
+    if (type === 'keyUp') return held.delete(event.keyCode)
+    if (type !== 'keyDown') { if (leader) hide(); return false }
+    const { keyCode, flags } = event
+    if (held.has(keyCode)) return true
+    const shift = flags.includes('shift'), ctrl = flags.includes('ctrl')
+    const other = flags.some(f => ['cmd', 'alt', 'fn'].includes(f))
+    if (!leader) {
+      if (keyCode !== hs.keycodes.map.w || !ctrl || shift || other || picker?.active()) return false
+      hide()
+      leader = 'C-w'
+      delay = hs.timer.doAfter(0.15, () => { delay = undefined; refresh() })
+    } else {
+      if (other || ctrl) { hide(); return false }
+      if (keyCode === hs.keycodes.map.escape) { hide(); held.add(keyCode); return true }
+      const name = hs.keycodes.names[keyCode]
+      const key = shift ? ({ '/': '?', r: 'R' })[name] : name
+      const { groups, footer = [] } = commands()
+      const command = groups.flatMap(g => g.rows).concat(footer).find(r => r.key === key && r.enabled)
+      if (command?.submenu) {
+        leader += ' ' + key
+        refresh()
+      } else {
+        hide()
+        command?.run()
+      }
+    }
+    held.add(keyCode)
+    return true
+  })
   function bind(mods, key, action) {
     const hk = hs.hotkey.bind(mods, key, () => {
-      if (action !== guide) hide()
+      hide()
       action(current(), current().latest(), desktop.active.area)
     })
     if (hk) keys.push(hk)
@@ -114,23 +179,13 @@ function start(desktop, select, render, inspect) {
     bind(shift, key, (_, i) => { if (i && desktop.displays.length > 1) switchTo(desktop.adjacent(step).space, true) })
     bind(ctrl, key, (_, i) => { if (desktop.swapAdjacent(step)) select(i) })
   }
-  bind(ctrl, '1', s => { s.setMode('scrolling'); render() })
-  bind(ctrl, '2', s => { s.setMode('bsp'); render() })
   bind(alt, '\\', (s, i) => { if (i && s.mode === 'bsp') { s.bsp.rotate(i); render() } })
-  bind(ctrl, 'd', identify)
-  bind(shift, '/', guide)
   bind(shift, 'd', details)
-  bind(ctrl, 'b', (s, i, area) => {
-    if (s.mode === 'bsp') s.bsp.balance(area)
-    else if (i?.column) i.column.width = s.defaultWidth
-    render()
-  })
-  bind(ctrl, 'r', (_, item) => {
-    if (!item?.column || item.zoom) return
+  function startResize(item) {
     resizing = { item, column: item.column, width: item.column.width, original: new Map() }
     refresh()
     resize.enter()
-  })
+  }
   resize.bind([], 'return', hide).bind([], 'q', hide).bind([], 'escape', () => {
     for (const [node, ratio] of resizing.original) node.ratio = ratio
     resizing.column.width = resizing.width
@@ -143,8 +198,6 @@ function start(desktop, select, render, inspect) {
       if (other) select(other)
     })
     bind(shift, key, (s, i, area) => { if (i) { s.move(i, dx, dy, area); render() } })
-    bind(ctrl, key, (s, i, area) => { if (i) { s.join(i, dx, dy, area); render() } })
-    bind([...ctrl, 'shift'], key, (s, i) => { if (s.mode === 'bsp' && i?.leaf) { s.bsp.extract(i, dx, dy); render() } })
     for (const shrink of [false, true]) {
       function adjust() {
         if (!resizing) return
@@ -155,7 +208,6 @@ function start(desktop, select, render, inspect) {
       resize.bind(shrink ? ['shift'] : [], key, adjust, null, adjust)
     }
   }
-  bind(ctrl, 'e', (s, i, area) => { if (s.mode === 'scrolling' && i?.column?.length > 1) { s.move(i, 1, 0, area); render() } })
   bind(alt, 'e', (s, first) => {
     const hideFinder = first?.bundle === 'com.apple.finder'
     const other = s.recent.find(i => !i.inactive && (i.bundle === 'com.apple.finder') !== hideFinder)
@@ -164,20 +216,20 @@ function start(desktop, select, render, inspect) {
       .then(result => { if (!result.success) notice('Cannot open Finder') })
   })
   bind(alt, 'f', (s, i) => { const other = i && s.latest(!i.floating); if (other) select(other) })
-  bind(shift, 'f', (s, i) => {
-    if (!i) return
+  function toggleFloat(s, i) {
     i.summoned = i.popupSize = undefined
     i.zoom = false
     i.floating = !i.floating
     s.add(i, true)
     select(i)
-  })
-  bind(alt, 'z', (_, i) => { if (i) { i.zoom = !i.zoom; render() } })
+  }
+  function zoom(_, i) { if (i) { i.zoom = !i.zoom; render() } }
+  bind(alt, 'z', zoom)
   for (const [key, step] of [['=', 1], ['-', -1]]) {
     bind(shift, key, (s, i) => {
       if (s.mode === 'scrolling' && i?.column) { width(i.column, step * layout.resizeStep); render() }
     })
   }
-  return { hide, refresh, stop() { hide(); resize.destroy(); keys.forEach(key => key.destroy()) } }
+  return { hide, refresh, stop() { unwatch(tap); hide(); resize.destroy(); keys.forEach(key => key.destroy()) } }
 }
 module.exports = { start }

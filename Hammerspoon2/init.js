@@ -1,10 +1,10 @@
 // Hammerspoon 2 (1.0.0-beta.9). Keep unrelated shortcuts available if a module fails.
 const started = []
 const reloadKey = 'configReloadRequested'
-const reloadHotkey = hs.hotkey.bind(['alt', 'ctrl', 'shift'], 'r', () => {
+function reload() {
   hs.userdefaults.set(reloadKey, Date.now())
   hs.reload()
-})
+}
 
 function start(path, ...args) {
   try {
@@ -28,9 +28,8 @@ if (!hs.permissions.checkAccessibility()) {
   hs.permissions.requestAccessibility()
   notice('Grant Hammerspoon 2 Accessibility access, then reload the config.', 6)
 } else {
-  globalThis.wm = start('./wm.js')
+  globalThis.wm = start('./wm.js', reload)
   if (globalThis.wm) {
-    start('./rex', globalThis.wm)
     start('./edit-popup', globalThis.wm)
   } else notice('Window manager failed to start. Check the Hammerspoon 2 console.', 5)
   start('./scroll')
