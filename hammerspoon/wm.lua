@@ -200,8 +200,10 @@ local function track(win, summoned)
     end
     if not summoned and not Layout.restoreWindow(layout, desktop, item) then
         local space = desktop.spaces[rule.workspace]
+        local screen = (item.floating or not space) and win:screen()
+        -- A rule can send a new float straight to a hidden workspace.
+        if item.floating and screen then item.floatFrame, item.floatArea = item.original, screen:frame() end
         if not space then
-            local screen = win:screen()
             local uuid = screen and screen:getUUID()
             for _, display in ipairs(desktop.displays) do
                 if display.id == uuid then space = display.space; break end
@@ -562,7 +564,7 @@ function M.start()
     filter:subscribe(wf.windowTitleChanged, titleChanged)
     filter:subscribe(wf.windowMoved, function(win)
         local item = windows[win:id()]
-        if item then Placement.windowMoved(item) end
+        if item and Placement.windowMoved(item) and checkpoint then checkpoint:start() end
     end)
     screenWatcher = hs.screen.watcher.new(updateScreens):start()
     reconcile(true)

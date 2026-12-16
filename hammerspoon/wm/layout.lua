@@ -2,6 +2,11 @@
 -- Neither the resulting screen nor the enumeration order describes the strip.
 local Layout = {}
 
+-- Store plain coordinates in hs.settings, not hs.geometry objects.
+local function rect(frame)
+    if frame then return { x = frame.x, y = frame.y, w = frame.w, h = frame.h } end
+end
+
 function Layout.capture(desktop)
     local snapshot = { displays = {}, windows = {} }
     for _, display in ipairs(desktop.displays) do
@@ -13,6 +18,7 @@ function Layout.capture(desktop)
             snapshot.windows[tostring(item.id)] = {
                 pid = item.pid, bundle = item.bundle, workspace = name, rank = rank,
                 floating = item.floating, summoned = item.summoned,
+                floatFrame = rect(item.floatFrame), floatArea = rect(item.floatArea),
                 ruleWorkspace = item.rule.workspace, ruleFloating = item.rule.floating,
             }
         end
@@ -60,6 +66,7 @@ function Layout.restoreWindow(snapshot, desktop, item)
         return #list + 1, false
     end
     item.workspace, item.floating = space, record.floating
+    item.floatFrame, item.floatArea = record.floatFrame, record.floatArea
     local rank = position(space.recent, "rank")
     table.insert(space.recent, rank, item)
     if not item.floating then

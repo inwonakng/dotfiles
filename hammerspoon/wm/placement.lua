@@ -111,8 +111,8 @@ local function floatFrame(item, area)
         x, y = area.x + math.floor((area.w - w) / 2), area.y + math.floor((area.h - h) / 2)
     else
         -- Scale from the last user-set frame, not an already rounded transfer.
-        item.floatArea = item.floatArea or area
-        local f, source = item.floatFrame or item.original, item.floatArea
+        if not item.floatFrame then item.floatFrame, item.floatArea = item.original, area end
+        local f, source = item.floatFrame, item.floatArea
         local sx, sy = area.w / source.w, area.h / source.h
         w = math.min(area.w, math.floor(f.w * sx + 0.5))
         h = math.min(area.h, math.floor(f.h * sy + 0.5))
@@ -240,6 +240,7 @@ function Placement.windowMoved(item)
     elseif item.floating and not item.summoned and not item.zoom and request.area then
         item.floatFrame, item.floatArea = frame, request.area
         request.target, request.failed = frame, nil
+        return true -- The saved layout changed without a render.
     elseif not request.failed then
         -- An external move is a new observation, not a new layout command.
         verify(item, request)
