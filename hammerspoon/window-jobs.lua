@@ -1,21 +1,18 @@
--- Serialized nonblocking subprocesses shared by the two window controllers.
+-- Serialized nonblocking subprocesses for the window manager.
 require("hs.task")
 require("hs.timer")
 local M = {}
-local log, running, current, pump, onError
+local log, running, current, pump
 local jobs, tasks, timers = {}, {}, {}
 
-function M.start(logger, report)
-    log, onError, running = logger, report, true
+function M.start(logger)
+    log, running = logger, true
 end
 
 local function resume(thread, ...)
     if not running or current ~= thread then return end
     local ok, err = coroutine.resume(thread, ...)
-    if not ok then
-        log.e(tostring(err))
-        if onError then onError(tostring(err)) end
-    end
+    if not ok then log.e(tostring(err)) end
     if not ok or coroutine.status(thread) == "dead" then
         current = nil
         pump()
@@ -35,7 +32,7 @@ function M.enqueue(fn)
 end
 
 -- Await child processes without blocking Hammerspoon's UI/IPC thread.
-function M.run(path, args, allowFailure, timeout)
+function M.run(path, args, timeout)
     local thread = coroutine.running()
     local task, watchdog
     local completed, cleaned, timedOut = false, false, false
@@ -79,7 +76,7 @@ function M.run(path, args, allowFailure, timeout)
     end
     -- hs.task may deliver streamed bytes after its exit callback (even after a
     -- zero-delay timer). Files give us complete output at exit without filling
-    -- an undrained pipe on large workspace queries. exec preserves termination
+    -- an undrained pipe on large outputs. exec preserves termination
     -- and exit status; positional arguments avoid shell interpolation.
     local command = { "-c", 'out=$1; err=$2; shift 2; exec "$@" >"$out" 2>"$err"',
         "window-task", outputFile, errorFile, path }
@@ -103,10 +100,10 @@ function M.run(path, args, allowFailure, timeout)
         timers[watchdog] = true
     end
     local code, stdout, stderr = coroutine.yield()
-    if code ~= 0 and not allowFailure then
+    if code ~= 0 then
         error(string.format("%s %s: %s (exit %s)", path, table.concat(args, " "), stderr, code))
     end
-    return stdout, code
+    return stdout
 end
 
 function M.sleep(seconds)
@@ -127,8 +124,5 @@ function M.stop()
     jobs, tasks, timers = {}, {}, {}
     current = nil
 end
-
-function M.queued() return #jobs end
-function M.busy() return current ~= nil end
 
 return M

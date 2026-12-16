@@ -1,7 +1,5 @@
--- Rift supplies membership; the overlay delegates selection to the native focus
--- path and never activates an app while cycling. Card-sized previews are cached
--- across invocations and refreshed on each open by a helper process, so input
--- never waits on a capture. Cards show the cached preview or icon meanwhile.
+-- Focus changes only on selection. Reuse cached previews or app icons while
+-- the capture helper refreshes the visible cards in the background.
 local Overlay = require("overlay")
 require("hs.eventtap")
 require("hs.keycodes")
@@ -9,10 +7,10 @@ require("hs.image")
 require("hs.screen")
 require("hs.timer")
 require("hs.logger")
-local Capture = require("rift.window-capture")
+local Capture = require("wm.window-capture")
 local Picker = {}
 Picker.__index = Picker
-local log = hs.logger.new("rift-picker", "info")
+local log = hs.logger.new("wm-picker", "info")
 local previewH, baseCardH, minCardW, maxCardW, gap, padding = 110, 148, 80, 300, 8, 10
 -- A decoded preview is ~0.3 MB at 2x; bound the total across workspaces.
 local cacheLimit = 32
@@ -38,10 +36,9 @@ end
 local function packRows(entries, maxWidth)
     local rows, positions = { { items = {}, width = 0 } }, {}
     for index, entry in ipairs(entries) do
-        -- Use Rift's opening geometry, not asynchronously arriving snapshots,
-        -- so cards don't change width or jump between rows while cycling.
-        local size = entry.window.frame and entry.window.frame.size
-        local ratio = size and size.width > 0 and size.height > 0 and size.width / size.height or 208 / previewH
+        -- Use the opening size so previews don't move cards between rows.
+        local size = entry.size
+        local ratio = size.w > 0 and size.h > 0 and size.w / size.h or 208 / previewH
         -- Keep extreme portrait/wide windows usable without dominating a row.
         local width = math.min(maxWidth, math.max(minCardW, math.min(maxCardW, math.floor(previewH * ratio + 0.5))))
         local row = rows[#rows]
@@ -167,23 +164,16 @@ end
 function Picker:finish(reason)
     local session = self.session
     if not session then return end
-    -- A quick Cmd-Tab can finish before the asynchronous Rift query returns.
-    -- Retain the cycle count, but never flash the overlay after Command is up.
-    if not session.snapshot then
-        session.released = true
-        session.releaseReason = session.releaseReason or reason
-        return
-    end
     local entry = session.snapshot.entries[tonumber(session.digits) or session.selected]
-    self:cancel(session.releaseReason or reason)
-    if entry then self.select(entry, session.snapshot) end
+    self:cancel(reason)
+    if entry then self.select(entry) end
 end
 
 local text, appendPill = Overlay.text, Overlay.pill
 
 function Picker:draw()
     local session = self.session
-    if not session or not session.snapshot or session.released then return end
+    if not session then return end
     -- This draw includes every preview received so far.
     if self.redraw then self.redraw:stop(); self.redraw = nil end
     local entries = session.snapshot.entries
@@ -249,8 +239,8 @@ function Picker:draw()
             table.insert(elements, { type = "image", image = entry.icon,
                 frame = { x = x + 7, y = y + previewH + 8, w = 22, h = 22 } })
         end
-        table.insert(elements, text(entry.window.app_name or "Window", x + 35, y + previewH + 3, cardW - 42, 17, 11))
-        local title = entry.window.title
+        table.insert(elements, text(entry.item.appName or "Window", x + 35, y + previewH + 3, cardW - 42, 17, 11))
+        local title = entry.title
         table.insert(elements, text(title and title ~= "" and title or "Untitled", x + 35, y + previewH + 19,
             cardW - 42, 16, 10, { white = 0.65 }))
         if entry.workspaceName then
@@ -269,13 +259,13 @@ end
 -- Ask the helper for fresh previews of the visible page, once per page shown.
 function Picker:requestCaptures()
     local session = self.session
-    if not session or not session.snapshot or session.released then return end
+    if not session then return end
     if session.requestedFirst == session.first then return end
     session.requestedFirst = session.first
     local ids = {}
     for index = session.first, session.last do
         local entry = session.snapshot.entries[index]
-        if not entry.received then table.insert(ids, entry.window.window_server_id) end
+        if not entry.received then table.insert(ids, entry.item.id) end
     end
     local mode = hs.screen.mainScreen():currentMode()
     self.capturer:request(ids, minCardW, previewH, mode and mode.scale or 2)
@@ -284,10 +274,10 @@ end
 function Picker:captured(id, image)
     if image then self:remember(id, image) end
     local session = self.session
-    if not session or not session.snapshot then return end
+    if not session then return end
     local visible = false
     for index, entry in ipairs(session.snapshot.entries) do
-        if entry.window.window_server_id == id then
+        if entry.item.id == id then
             -- Uncapturable windows (protected, minimized, hidden) keep the last
             -- cached preview, or their icon if there never was one.
             entry.received = true
@@ -310,25 +300,22 @@ end
 
 function Picker:navigate(move)
     local session = self.session
-    if not session or session.released then return end
-    if session.snapshot then
-        moveSelection(session, move)
-        self:draw()
-        self:requestCaptures()
-    else
-        table.insert(session.moves, move)
-    end
+    if not session then return end
+    moveSelection(session, move)
+    self:draw()
+    self:requestCaptures()
 end
 
 function Picker:step(direction, allWindows)
-    local session = self.session
-    if session and session.released then self:cancel("new-chord-before-snapshot"); session = nil end
-    if session then
-        if not session.snapshot then log.i("Tab intercepted while waiting for Rift") end
+    if self.session then
         self:navigate({ direction, 0 })
         return
     end
-    session = { direction = direction, moves = {}, allWindows = allWindows, openedAt = hs.timer.absoluteTime() }
+    local snapshot = self.request(allWindows)
+    if #snapshot.entries == 0 then return end
+    local origin = (snapshot.firstIsFocused or direction < 0) and 0 or -1
+    local session = { snapshot = snapshot, allWindows = allWindows, openedAt = hs.timer.absoluteTime(),
+        selected = (origin + direction) % #snapshot.entries + 1 }
     self.session = session
     log.i("Tab intercepted scope=" .. (allWindows and "global" or "workspace"))
     local types = hs.eventtap.event.types
@@ -362,31 +349,22 @@ function Picker:step(direction, allWindows)
         if not self.keys:isEnabled() then self:cancel("session-tap-disabled"); return end
         if not hs.eventtap.checkKeyboardModifiers().cmd then self:finish("command-release-poll") end
     end)
-    self.request(session.allWindows, function(snapshot, reason)
-        if self.session ~= session then return end
-        if not snapshot then self:cancel(reason); return end
-        if #snapshot.entries == 0 then self:cancel("no-windows"); return end
-        session.snapshot = snapshot
-        for _, entry in ipairs(snapshot.entries) do
-            local cached = self.previews[entry.window.window_server_id]
-            if cached then
-                self.clock = self.clock + 1
-                cached.used = self.clock
-                entry.preview = cached.image
-            end
+    -- A quick Cmd-Tab can release Command before the first draw.
+    if not hs.eventtap.checkKeyboardModifiers().cmd then
+        self:finish("command-up-at-snapshot")
+        return
+    end
+    for _, entry in ipairs(snapshot.entries) do
+        local cached = self.previews[entry.item.id]
+        if cached then
+            self.clock = self.clock + 1
+            cached.used = self.clock
+            entry.preview = cached.image
         end
-        local origin = (snapshot.firstIsFocused or session.direction < 0) and 0 or -1
-        session.selected = (origin + session.direction) % #snapshot.entries + 1
-        for _, move in ipairs(session.moves) do moveSelection(session, move) end
-        session.moves = nil
-        if session.released or not hs.eventtap.checkKeyboardModifiers().cmd then
-            self:finish("command-up-at-snapshot")
-        else
-            self:draw()
-            log.i(("shown elapsed=%.0fms"):format(elapsedMs(session)))
-            self:requestCaptures()
-        end
-    end)
+    end
+    self:draw()
+    log.i(("shown elapsed=%.0fms"):format(elapsedMs(session)))
+    self:requestCaptures()
 end
 
 function Picker:start()
@@ -401,7 +379,7 @@ function Picker:start()
             return false
         end
         local flags = event:getFlags()
-        local session = self.session and not self.session.released and self.session
+        local session = self.session
         local tab = code == hs.keycodes.map.tab
         local allowCtrl = (session and session.allWindows) or (tab and not session)
         if not navigationModifiers(flags, allowCtrl) then return false end
@@ -437,21 +415,6 @@ function Picker:stop()
     self.capturer:stop()
     self.pressed = {}
     self.previews, self.cached = {}, 0
-end
-
-function Picker:status()
-    local session = self.session
-    local snapshot = session and session.snapshot
-    local ids, previews = {}, 0
-    for _, entry in ipairs(snapshot and snapshot.entries or {}) do
-        table.insert(ids, entry.window.window_server_id)
-        if entry.preview then previews = previews + 1 end
-    end
-    return { active = session ~= nil, visible = self.canvas ~= nil,
-        enabled = self.shortcut ~= nil and self.shortcut:isEnabled(),
-        allWindows = session and session.allWindows, workspace = snapshot and snapshot.workspace,
-        windows = ids, previews = previews, cached = self.cached,
-        selected = session and session.selected }
 end
 
 return Picker

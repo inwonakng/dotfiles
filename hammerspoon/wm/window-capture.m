@@ -151,7 +151,7 @@ int main(void) {
         setvbuf(stdout, NULL, _IOLBF, 0);
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        char *template = strdup([NSTemporaryDirectory() stringByAppendingPathComponent:@"rift-capture.XXXXXX"]
+        char *template = strdup([NSTemporaryDirectory() stringByAppendingPathComponent:@"wm-capture.XXXXXX"]
             .fileSystemRepresentation);
         if (!mkdtemp(template)) { perror("mkdtemp"); return 1; }
         directory = [NSFileManager.defaultManager stringWithFileSystemRepresentation:template

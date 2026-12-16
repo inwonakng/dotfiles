@@ -21,10 +21,6 @@ local function layoutIcon(mode)
         rectangle(1.5, 1.5, 8, 13)
         rectangle(12.5, 1.5, 8, 5)
         rectangle(12.5, 8.5, 8, 5)
-    elseif mode == "traditional" then
-        for _, y in ipairs({ 1.5, 8.5 }) do
-            for _, x in ipairs({ 1.5, 12.5 }) do rectangle(x, y, 8, 5) end
-        end
     else
         rectangle(0.5, 1.5, 15, 13)
         -- The next column continues beyond the right edge of the icon.
@@ -37,9 +33,8 @@ end
 
 function Indicator.new()
     local self = setmetatable({
-        menu = assert(hs.menubar.new(false, "rift-workspace-layout")),
-        icons = { traditional = layoutIcon("traditional"), scrolling = layoutIcon("scrolling"),
-            bsp = layoutIcon("bsp") },
+        menu = assert(hs.menubar.new(false, "wm-workspace-layout")),
+        icons = { scrolling = layoutIcon("scrolling"), bsp = layoutIcon("bsp") },
         displays = {},
     }, Indicator)
     -- Let macOS finish rebuilding the menu bar before repainting the latest labels.
@@ -58,7 +53,7 @@ end
 
 function Indicator:clear()
     self.menu:removeFromMenuBar()
-    self.signature, self.displays, self.width = nil, {}, nil
+    self.signature, self.displays = nil, {}
 end
 
 -- Displays arrive in physical left-to-right, then top-to-bottom order.
@@ -106,11 +101,7 @@ function Indicator:update(displays)
     self.menu:returnToMenuBar()
     assert(self.menu:setIcon(image, true)) -- Template image follows the menu bar's light/dark appearance.
     self.menu:setTooltip(table.concat(tooltip, "\n"))
-    self.signature, self.displays, self.width = signature, displays, x
-end
-
-function Indicator:status()
-    return { visible = self.menu:isInMenuBar(), displays = self.displays, width = self.width }
+    self.signature, self.displays = signature, displays
 end
 
 function Indicator:delete()

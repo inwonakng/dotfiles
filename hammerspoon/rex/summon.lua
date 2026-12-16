@@ -131,7 +131,7 @@ local function resolve(target, run, sleep, uninterrupted, floatingPids, popup)
         return candidate
     end, "Rex did not open a new window")
 
-    -- Rift calls this only after floating and sizing the window.
+    -- The window manager calls this only after floating and sizing the window.
     return window, function(ensureFocus)
         local starter = waitFor(sleep, function()
             local fresh
@@ -195,8 +195,8 @@ function M.showingPopup(popup)
     return popup.window and matches(popup.window:title() or "", editor)
 end
 
-function M.openPopup(rift, popup, run, finished)
-    rift.summon(editor, function(target, execute, sleep, uninterrupted, floatingPids)
+function M.openPopup(wm, popup, run, finished)
+    wm.summon(editor, function(target, execute, sleep, uninterrupted, floatingPids)
         return resolve(target, execute, sleep, uninterrupted, floatingPids, popup)
     end, { w = 710, h = 200 }, function(err, window)
         if err then finished(err); return end
@@ -209,7 +209,7 @@ function M.openPopup(rift, popup, run, finished)
     end)
 end
 
-function M.closePopup(rift, popup, run, notify, finished)
+function M.closePopup(wm, popup, run, notify, finished)
     local function closeBlock()
         if not popup.block then finished(); return end
         run(rex, { "api", "call", "-s", popup.id, "block.close", hs.json.encode({ block_id = popup.block }) },
@@ -219,15 +219,15 @@ function M.closePopup(rift, popup, run, notify, finished)
             end)
     end
     if not M.showingPopup(popup) then closeBlock(); return end
-    rift.parkPopup(popup.window, function() return M.showingPopup(popup) end, function(err)
+    wm.parkPopup(popup.window, function() return M.showingPopup(popup) end, function(err)
         if err then notify("Cannot park Rex editor: " .. tostring(err)) end
         closeBlock()
     end)
 end
 
-function M.start(rift)
+function M.start(wm)
     local function summon(target)
-        rift.summon(target, resolve)
+        wm.summon(target, resolve)
     end
     hs.urlevent.bind("rex-summon", function(_, params)
         for _, target in pairs(keys) do

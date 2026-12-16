@@ -106,7 +106,7 @@ function Session.open(keyDown, keyUp, setup)
             self:guard(self.checkFocus, self)
         end)
         if self.windowWatcher then self.windowWatcher:start({ uiWatcher.focusedWindowChanged }) end
-        -- Not all apps notify on every focus change (including Rift's Space moves).
+        -- Not all apps notify on every focus change.
         self.focusTimer = timer.doEvery(0.05, function()
             self:guard(function()
                 if not self.tap:isEnabled() then self:close(); return end

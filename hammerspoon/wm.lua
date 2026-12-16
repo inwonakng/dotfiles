@@ -9,8 +9,8 @@ local rules, stepSize = config.rules, config.layout.resizeStep
 local Rex = require("rex.summon")
 require("hs.fs") -- Rex looks up pi-console from a coroutine.
 local jobs = require("window-jobs")
-local Indicator = require("rift.indicator")
-local Picker = require("rift.picker")
+local Indicator = require("wm.indicator")
+local Picker = require("wm.picker")
 local log = hs.logger.new("wm", "info")
 local M = {}
 local desktop, windows, keys
@@ -362,15 +362,13 @@ function M.status()
     return state
 end
 
-local function pickerEntries(all, done)
+local function pickerEntries(all)
     local entries = {}
     local function add(space)
         for _, item in ipairs(space:available()) do
-            local size = item.window:size()
             table.insert(entries, { item = item, workspaceName = all and space.name or nil,
                 icon = item.bundle and hs.image.imageFromAppBundle(item.bundle),
-                window = { window_server_id = item.id, app_name = item.appName,
-                    title = item.window:title(), frame = { size = { width = size.w, height = size.h } } } })
+                title = item.window:title(), size = item.window:size() })
         end
     end
     add(current())
@@ -380,7 +378,7 @@ local function pickerEntries(all, done)
             if space ~= current() then add(space) end
         end
     end
-    done({ entries = entries, name = current().name, firstIsFocused = entries[1] and entries[1].item == focused() })
+    return { entries = entries, name = current().name, firstIsFocused = entries[1] and entries[1].item == focused() }
 end
 
 local function finder()
@@ -392,7 +390,7 @@ local function finder()
     if not hide then
         jobs.enqueue(function()
             jobs.run("/usr/bin/osascript", { "-e", 'tell application "Finder" to make new Finder window',
-                "-e", 'tell application "Finder" to activate' }, false, false)
+                "-e", 'tell application "Finder" to activate' }, false)
         end)
     end
 end
@@ -606,7 +604,6 @@ function M.parkPopup(win, valid, finished)
 end
 
 function M.start()
-    assert(#hs.application.applicationsForBundleID("git.acsandmann.rift") == 0, "Stop Rift before starting wm")
     desktop, windows, keys = Desktop.new(), {}, {}
     saved = hs.settings.get(savedKey) or {}
     layout = hs.settings.get(layoutKey) or {}

@@ -207,25 +207,6 @@ fi
 ## Alaising/Overriding Variables ##
 ###################################
 
-if [[ $OSTYPE == darwin* ]]; then
-    brew() {
-        # Homebrew points opt/rift at the active version but leaves Rift running.
-        local rift=/opt/homebrew/opt/rift before after status=0
-        if [[ ${1:-} != upgrade || ! -L $rift ]]; then
-            command brew "$@"
-            return
-        fi
-
-        before=$(readlink "$rift")
-        command brew "$@" || status=$?
-        # Another package can fail after Rift has already upgraded.
-        if [[ -n $before && -d $rift ]] && after=$(readlink "$rift") && [[ $after != "$before" ]]; then
-            launchctl kickstart -k "gui/$UID/git.acsandmann.rift" || echo 'Failed to restart Rift after upgrade.' >&2
-        fi
-        return "$status"
-    }
-fi
-
 # if installed activate zoxide (for shell pwd history)
 if command -v "zoxide" >/dev/null 2>&1; then
     eval "$(zoxide init bash --cmd cd)"

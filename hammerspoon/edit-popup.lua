@@ -9,7 +9,7 @@ require("hs.pasteboard")
 local M = {}
 local log = hs.logger.new("edit-popup", "info")
 local Rex = require("rex.summon")
-local rift
+local wm
 local moduleDirectory = assert(debug.getinfo(1, "S").source:match("^@(.+)/[^/]+$"))
 local active, tap
 local fail, restoreClipboard
@@ -263,7 +263,7 @@ local function watch(session)
     end
     local focused = hs.window.focusedWindow()
     local refocus = not focused or focused:id() == session.popup.window:id()
-    Rex.closePopup(rift, session.popup, run, notify, function()
+    Rex.closePopup(wm, session.popup, run, notify, function()
         local ok, err = pcall(finish, session, result, refocus)
         if not ok then fail(session, tostring(err)) end
     end)
@@ -296,9 +296,9 @@ local function launch(session)
                 command = { "/bin/bash", moduleDirectory .. "/edit-popup.sh", nvim,
                     moduleDirectory .. "/edit-popup-nvim.lua", session.directory },
             }
-            Rex.openPopup(rift, session.popup, run, function(message)
+            Rex.openPopup(wm, session.popup, run, function(message)
                 if message or active ~= session then
-                    Rex.closePopup(rift, session.popup, run, notify, function() fail(session, tostring(message)) end)
+                    Rex.closePopup(wm, session.popup, run, notify, function() fail(session, tostring(message)) end)
                     return
                 end
                 later(0, function()
@@ -313,7 +313,7 @@ end
 
 function M.start(controller)
     if tap then return end
-    rift = assert(controller, "Rift is required for Rex edit popups")
+    wm = assert(controller, "Rex edit popups require a window manager")
     local types = hs.eventtap.event.types
     local swallowed = false
     tap = hs.eventtap.new({ types.keyDown, types.keyUp }, function(event)

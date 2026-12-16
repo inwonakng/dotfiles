@@ -5,7 +5,7 @@ require("hs.task")
 local Capture = {}
 Capture.__index = Capture
 local script = debug.getinfo(1, "S").source:sub(2):match("^(.*/)") .. "window-capture.sh"
-local log = hs.logger.new("rift-capture", "info")
+local log = hs.logger.new("wm-capture", "info")
 
 function Capture.new(received)
     return setmetatable({ received = received }, Capture)
