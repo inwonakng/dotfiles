@@ -1,5 +1,6 @@
 -- Keep AX writes out of the workspace model. A parked window is still a
 -- normal macOS window: no minimization, Space switches or app-wide hiding.
+local popup = require("wm.config").layout.popup
 local Placement = {}
 local log = hs.logger.new("wm.place", "info")
 
@@ -106,8 +107,8 @@ local function floatFrame(item, area)
     local x, y, w, h
     if item.summoned then
         local size = item.popupSize
-        w = size and math.min(area.w, size.w) or math.floor(area.w * 0.8)
-        h = size and math.min(area.h, size.h) or math.floor(area.h * 0.85)
+        w = size and math.min(area.w, size.w) or math.floor(area.w * popup.width)
+        h = size and math.min(area.h, size.h) or math.floor(area.h * popup.height)
         x, y = area.x + math.floor((area.w - w) / 2), area.y + math.floor((area.h - h) / 2)
     else
         -- Scale from the last user-set frame, not an already rounded transfer.

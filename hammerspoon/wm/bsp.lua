@@ -1,5 +1,6 @@
 -- Leaves share window items with the scrolling strip, but neither layout
 -- changes the other's order or sizes. Only membership changes affect both.
+local layout = require("wm.config").layout
 local Bsp = {}
 Bsp.__index = Bsp
 
@@ -9,7 +10,7 @@ local function leaf(item)
 end
 
 local function split(first, second, axis, ratio)
-    local node = { first = first, second = second, axis = axis, ratio = ratio or 0.5 }
+    local node = { first = first, second = second, axis = axis, ratio = ratio or layout.bsp.ratio }
     first.parent, second.parent = node, node
     return node
 end
@@ -144,7 +145,7 @@ function Bsp:frames(area, shares)
         local pos, size = node.axis, node.axis == "x" and "w" or "h"
         local first = { x = frame.x, y = frame.y, w = frame.w, h = frame.h }
         local second = { x = frame.x, y = frame.y, w = frame.w, h = frame.h }
-        local gap = math.min(5, math.max(0, frame[size] - 2))
+        local gap = math.min(layout.gap, math.max(0, frame[size] - 2))
         local span = frame[size] - gap
         if shares and shares[node] and span >= 2 then
             -- Include internal gaps in each group's share, then store the
@@ -296,7 +297,7 @@ end
 function Bsp.resizeTarget(item, dx, dy, step)
     local node = divider(item, dx, dy)
     if not node then return end
-    local ratio = math.max(0.1, math.min(0.9, node.ratio + (dx + dy) * step))
+    local ratio = math.max(layout.bsp.minRatio, math.min(layout.bsp.maxRatio, node.ratio + (dx + dy) * step))
     if math.abs(ratio - node.ratio) > 1e-9 then return node, ratio end
 end
 

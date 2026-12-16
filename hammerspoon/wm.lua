@@ -4,7 +4,8 @@ local Bsp = require("wm.bsp")
 local Hud = require("wm.hud")
 local Layout = require("wm.layout")
 local Placement = require("wm.placement")
-local rules = require("wm.rules")
+local config = require("wm.config")
+local rules, stepSize = config.rules, config.layout.resizeStep
 local Rex = require("rex.summon")
 require("hs.fs") -- Rex looks up pi-console from a coroutine.
 local jobs = require("window-jobs")
@@ -278,6 +279,7 @@ local function updateScreens(force)
     end
     if #screens == 0 or (not changed and #screens == #desktop.displays) then return end
     cancelActivation()
+    Hud.hide()
     desktop:update(screens, hs.screen.mainScreen():getUUID())
     for _, item in pairs(windows) do Placement.invalidate(item) end
     if picker then picker:cancel("screen-changed") end
@@ -332,7 +334,7 @@ function M.status()
     local state = { active = current().name, focused = native and native.id, debug = debugging,
         displays = {}, workspaces = {}, parked = {}, inactive = {} }
     for i, display in ipairs(desktop.displays) do
-        state.displays[i] = { name = display.name, workspace = display.space.name,
+        state.displays[i] = { id = display.id, name = display.name, alias = display.alias, workspace = display.space.name,
             previous = display.previous and display.previous.name, area = tostring(display.area) }
     end
     for name, space in pairs(desktop.spaces) do
@@ -396,7 +398,8 @@ local function finder()
 end
 
 local function resizeColumn(column, delta)
-    column.width = math.min(0.9, math.max(0.3, column.width + delta))
+    local limits = config.layout.scrolling
+    column.width = math.min(limits.maxWidth, math.max(limits.minWidth, column.width + delta))
 end
 
 local function startResize(_, item)
@@ -435,9 +438,17 @@ local function bindKeys()
     end
     resizeMode:bind({}, "escape", function() finishResize(true); render() end)
     bind(ctrl, "r", startResize)
+    bind(ctrl, "d", function() Hud.identify(desktop.displays) end)
     bind(shift, "/", toggleGuide)
-    bind(ctrl, "b", function(space)
-        if space.mode == "bsp" then space.bsp:balance(desktop.active.area); render() end
+    bind(ctrl, "b", function(space, item)
+        if space.mode == "bsp" then
+            space.bsp:balance(desktop.active.area)
+        elseif item and item.column then
+            item.column.width = space.defaultWidth
+        else
+            return
+        end
+        render()
     end)
     bind(alt, "tab", function() switch(desktop.active.previous) end)
     for key, step in pairs({ ["["] = -1, ["]"] = 1 }) do
@@ -468,9 +479,9 @@ local function bindKeys()
             local function adjust()
                 if not resizing then return end
                 if current().mode == "bsp" then
-                    Bsp.resize(resizing.item, dx, dy, shrink and -0.05 or 0.05, resizing.original)
+                    Bsp.resize(resizing.item, dx, dy, shrink and -stepSize or stepSize, resizing.original)
                 elseif dx ~= 0 then
-                    resizeColumn(resizing.column, dx * 0.05)
+                    resizeColumn(resizing.column, dx * stepSize)
                 end
                 render()
             end
@@ -497,7 +508,7 @@ local function bindKeys()
     bind(alt, "z", function(_, item)
         if item then item.zoom = not item.zoom; render() end
     end)
-    for key, delta in pairs({ ["="] = 0.05, ["-"] = -0.05 }) do
+    for key, delta in pairs({ ["="] = stepSize, ["-"] = -stepSize }) do
         bind(shift, key, function(space, item)
             if space.mode ~= "scrolling" or not item or not item.column then return end
             resizeColumn(item.column, delta)
@@ -601,7 +612,7 @@ function M.start()
     layout = hs.settings.get(layoutKey) or {}
     Layout.restoreDisplays(layout, desktop)
     for index, rule in ipairs(rules) do
-        local message = "Invalid wm/rules.lua entry " .. index
+        local message = "Invalid wm/config.lua rule " .. index
         assert(rule.app or rule.bundle or rule.title, message)
         assert(rule.workspace == nil or desktop.spaces[rule.workspace], message)
         assert(rule.floating == nil or type(rule.floating) == "boolean", message)

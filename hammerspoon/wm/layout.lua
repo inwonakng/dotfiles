@@ -36,8 +36,7 @@ function Layout.capture(desktop)
     return snapshot
 end
 
--- Seed Desktop:update's normal hotplug path. Missing displays release their
--- workspaces, and a newly attached display gets the first unclaimed name.
+-- Reconcile saved assignments with connected displays and pins in Desktop:update.
 function Layout.restoreDisplays(snapshot, desktop)
     for name, record in pairs(snapshot.workspaces or {}) do
         local space = desktop.spaces[name]

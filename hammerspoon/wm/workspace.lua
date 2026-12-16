@@ -1,11 +1,20 @@
 -- A workspace has a focus order and a strip of columns. The first tile in
 -- focus order anchors the strip, even when several floats are above it.
 local Bsp = require("wm.bsp")
+local config = require("wm.config")
 local Workspace = {}
 Workspace.__index = Workspace
 
 function Workspace.new(name)
-    return setmetatable({ name = name, mode = "scrolling", recent = {}, columns = {} }, Workspace)
+    local options = config.workspaces.overrides[name] or {}
+    local scrolling = config.layout.scrolling
+    local width = options.width or scrolling.width
+    assert(width >= scrolling.minWidth and width <= scrolling.maxWidth, "Invalid width for workspace " .. name)
+    local space = setmetatable({ name = name, defaultWidth = width, recent = {}, columns = {} }, Workspace)
+    local mode = options.layout or config.layout.default
+    assert(mode == "scrolling" or mode == "bsp", "Invalid layout for workspace " .. name)
+    space:setMode(mode)
+    return space
 end
 
 function Workspace:setMode(mode)
@@ -42,7 +51,7 @@ function Workspace:select(item)
 end
 
 local function insertColumn(self, index, item, width)
-    local column = { item, width = width or 0.8 }
+    local column = { item, width = width or self.defaultWidth }
     table.insert(self.columns, index, column)
     item.column = column
 end
@@ -163,7 +172,7 @@ function Workspace:frames(area)
     if not anchor then return frames end
     if anchor.zoom then frames[anchor] = area; return frames end
     if self.mode == "bsp" then return self.bsp:frames(area) end
-    local gap, x = 5, 0
+    local gap, x = config.layout.gap, 0
     local function width(column) return math.floor(area.w * column.width) end
     local visible, before = {}, true
     for _, column in ipairs(self.columns) do
