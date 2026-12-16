@@ -4,7 +4,7 @@ const { panel, notice, pretty, jsonPanel } = require('../overlay')
 const { menu } = require('./hud')
 const directions = [['h', -1, 0], ['j', 0, 1], ['k', 0, -1], ['l', 1, 0]]
 
-function start(desktop, { select, render, inspect, reload, summon, picker }) {
+function start(desktop, { select, render, inspect, reload, toggleMode, summon, picker }) {
   const keys = [], resize = hs.hotkey.createModal()
   const current = () => desktop.active.space
   let panels = [], resizing, modal, leader, delay
@@ -51,8 +51,8 @@ function start(desktop, { select, render, inspect, reload, summon, picker }) {
     modal.enter()
   }
   function refresh() {
-    const { area, space } = desktop.active, item = space.latest(), bsp = space.mode === 'bsp'
     if (resizing) {
+      const { area, space } = desktop.active, item = space.latest(), bsp = space.mode === 'bsp'
       if (item !== resizing.item || item.column !== resizing.column) return hide()
       clear()
       const width = bsp ? space.frames(area).get(item).w / area.w : item.column.width
@@ -67,11 +67,26 @@ function start(desktop, { select, render, inspect, reload, summon, picker }) {
   }
 
   function commands() {
-    const { space, area } = desktop.active, item = space.latest(), bsp = space.mode === 'bsp'
-    const tiled = !!item?.column, split = bsp && space.recent.filter(i => !i.inactive && i.column).length > 1
+    const { space, area } = desktop.active
     const row = (key, label, run, enabled = true, active = false) => ({ key, label, run, enabled, active })
     const group = (title, ...rows) => ({ title, rows })
     const submenu = (key, label, enabled = true) => ({ key, label, enabled, submenu: true })
+    const popup = (key, label, target) => row(key, label, () => summon(target).catch(error => {
+      console.error(String(error))
+      notice('Cannot summon ' + target + ': ' + String(error).slice(0, 100))
+    }))
+    const rex = group('Rex', popup('a', 'Agents', 'agents'), popup('q', 'Scratch', 'scratch'), popup('c', 'Chat', 'chat'))
+    const footer = [row('R', 'Reload', reload), row('d', 'Displays', identify), submenu('?', 'All shortcuts')]
+    const toggle = row('3', space ? 'Disable tiling' : 'Enable tiling', toggleMode)
+    const windows = row('tab', 'All windows', () => picker.open(true), !!picker)
+    if (!space) {
+      if (leader === 'C-w ?') return { title: 'Shortcuts', groups: [
+        group('Windows', row('Cmd Tab', 'Windows'), row('Alt Shift d', 'Inspect'), row('C-w C-w', 'Send Ctrl-W')),
+      ] }
+      return { title: 'Window manager', groups: [group('Windows', windows, toggle), rex], footer }
+    }
+    const item = space.latest(), bsp = space.mode === 'bsp'
+    const tiled = !!item?.column, split = bsp && space.recent.filter(i => !i.inactive && i.column).length > 1
     const join = [], extract = []
     if (tiled) for (const [key, x, y] of directions) {
       const edge = { h: 'Left', j: 'Down', k: 'Up', l: 'Right' }[key]
@@ -95,12 +110,8 @@ function start(desktop, { select, render, inspect, reload, summon, picker }) {
         row('Cmd Tab', 'Windows'), row('Ctrl Cmd Tab', 'All windows')),
     ] }
     const mode = (key, name, label) => row(key, label, () => { space.setMode(name); render() }, true, space.mode === name)
-    const popup = (key, label, target) => row(key, label, () => summon(target).catch(error => {
-      console.error(String(error))
-      notice('Cannot summon ' + target + ': ' + String(error).slice(0, 100))
-    }))
     return { title: 'Window manager', groups: [
-      group('Windows', row('tab', 'All windows', () => picker.open(true), !!picker),
+      group('Windows', windows,
         row('w', 'Workspace windows', () => picker.open(false), !!picker && !!item),
         row('r', 'Resize', () => startResize(item), tiled && !item.zoom && (!bsp || split)),
         row('f', item?.floating ? 'Tile window' : 'Float window', () => toggleFloat(space, item), !!item),
@@ -112,9 +123,9 @@ function start(desktop, { select, render, inspect, reload, summon, picker }) {
       }, bsp ? split : tiled), submenu('s', 'Stack…', !!join.length),
       bsp ? submenu('e', 'Extract…', !!extract.length) : row('e', 'Detach row', () => {
         space.move(item, 1, 0, area); render()
-      }, item?.column?.length > 1), mode('1', 'scrolling', 'Scrolling'), mode('2', 'bsp', 'BSP')),
-      group('Rex', popup('a', 'Agents', 'agents'), popup('q', 'Scratch', 'scratch'), popup('c', 'Chat', 'chat')),
-    ], footer: [row('R', 'Reload', reload), row('d', 'Displays', identify), submenu('?', 'All shortcuts')] }
+      }, item?.column?.length > 1), mode('1', 'scrolling', 'Scrolling'), mode('2', 'bsp', 'BSP'), toggle),
+      rex,
+    ], footer }
   }
 
   // Let the second Ctrl-W pass through unchanged, including its key-up.
@@ -152,7 +163,7 @@ function start(desktop, { select, render, inspect, reload, summon, picker }) {
   function bind(mods, key, action) {
     const hk = hs.hotkey.bind(mods, key, () => {
       hide()
-      action(current(), current().latest(), desktop.active.area)
+      action(current(), current()?.latest(), desktop.active.area)
     })
     if (hk) keys.push(hk)
     else console.warn(`Cannot bind ${mods.join('+')}+${key}`)
@@ -169,6 +180,9 @@ function start(desktop, { select, render, inspect, reload, summon, picker }) {
     column.width = Math.min(maxWidth, Math.max(minWidth, column.width + delta))
   }
   const alt = ['alt'], shift = ['alt', 'shift'], ctrl = ['alt', 'ctrl']
+  const controls = { hide, refresh, stop() { unwatch(tap); hide(); resize.destroy(); keys.forEach(key => key.destroy()) } }
+  bind(shift, 'd', details)
+  if (!current()) return controls
   for (const name of workspaces.names) {
     bind(alt, name.toLowerCase(), () => switchTo(desktop.spaces[name]))
     bind(shift, name.toLowerCase(), () => switchTo(desktop.spaces[name], true))
@@ -180,7 +194,6 @@ function start(desktop, { select, render, inspect, reload, summon, picker }) {
     bind(ctrl, key, (_, i) => { if (desktop.swapAdjacent(step)) select(i) })
   }
   bind(alt, '\\', (s, i) => { if (i && s.mode === 'bsp') { s.bsp.rotate(i); render() } })
-  bind(shift, 'd', details)
   function startResize(item) {
     resizing = { item, column: item.column, width: item.column.width, original: new Map() }
     refresh()
@@ -230,6 +243,6 @@ function start(desktop, { select, render, inspect, reload, summon, picker }) {
       if (s.mode === 'scrolling' && i?.column) { width(i.column, step * layout.resizeStep); render() }
     })
   }
-  return { hide, refresh, stop() { unwatch(tap); hide(); resize.destroy(); keys.forEach(key => key.destroy()) } }
+  return controls
 }
 module.exports = { start }

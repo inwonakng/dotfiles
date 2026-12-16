@@ -16,7 +16,8 @@ function menu(display, title, prefix, groups, footer = []) {
   elements.push(box(21, 16, badge, 26, '#34445d', 6))
   label(prefix, 21, 20, badge, 13, accent, 'center')
   label(title, badge + 32, 19, w - badge - 225, 15)
-  label(`Workspace ${space.name} · ${space.mode === 'bsp' ? 'BSP' : 'Scrolling'}`, w - 202, 20, 180, 12, muted, 'right')
+  const status = space ? `Workspace ${space.name} · ${space.mode === 'bsp' ? 'BSP' : 'Scrolling'}` : 'Normal'
+  label(status, w - 202, 20, 180, 12, muted, 'right')
   const colW = (w - 42) / cols
   groups.forEach((group, col) => {
     const x = 21 + col * colW

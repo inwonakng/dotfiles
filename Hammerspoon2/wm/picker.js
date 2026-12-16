@@ -1,6 +1,5 @@
 const { canvas, center, text, box, blue } = require('../overlay')
 const { watch, unwatch, presses } = require('../input')
-const { workspaces } = require('./config')
 
 const previewH = 110, minCardW = 80, maxCardW = 300, gap = 8, padding = 10
 const headerH = 30, footerH = 22, maxRows = 4, radius = 8, cacheLimit = 32
@@ -92,8 +91,8 @@ function start(desktop, focused, select) {
     const { area, entries, layout, index, all, digits } = s, { cardH } = layout
     const page = layout.pages[layout.cards[index].page], w = page.width, h = page.height
     const invalid = digits && !entries[Number(digits) - 1]
-    const name = desktop.active.space.name
-    const heading = all ? 'All workspaces' : w < 240 ? name : 'Workspace ' + name
+    const name = desktop.active.space?.name
+    const heading = !name ? 'Windows' : all ? 'All workspaces' : w < 240 ? name : 'Workspace ' + name
     const hint = invalid ? `No window ${digits}` : digits ? `Go to: ${digits}`
       : s.persistent ? 'hjkl / Tab · number · Enter to select · q / Esc to cancel'
       : w < 240 ? 'hjkl · Tab · Esc' : 'Tab or H J K L · number · Esc'
@@ -133,9 +132,8 @@ function start(desktop, focused, select) {
     s.layer.setFrame(position).replaceElements(elements).show()
   }
   function open(all, backwards, persistent = false) {
-    const current = desktop.active.space, spaces = [current]
-    if (all) for (const name of workspaces.names) if (name !== current.name) spaces.push(desktop.spaces[name])
-    const entries = spaces.flatMap(space => space.recent.filter(item => !item.inactive))
+    const entries = desktop.windows(all)
+    if (!desktop.active.space) all = false
     if (!entries.length) return
     const area = desktop.active.area
     const sizes = entries.map(item => { try { return item.window.frame } catch { return { w: 0, h: 0 } } })
@@ -193,7 +191,7 @@ function start(desktop, focused, select) {
       } else if (navigate) move(key, shift)
       return true
     }
-    if (!flags.includes('cmd') || flags.includes('alt') || (ctrl && session && !session.all) ||
+    if (!flags.includes('cmd') || flags.includes('alt') || (ctrl && session && !session.all && desktop.active.space) ||
         (session ? !navigate : key !== 'tab')) {
       cancel()
       return false

@@ -1,6 +1,7 @@
 const Desktop = require('./wm/desktop')
+const NormalDesktop = require('./wm/normal')
 const placement = require('./wm/placement')
-const { rules } = require('./wm/config')
+const { rules, mode: defaultMode } = require('./wm/config')
 const { watch, unwatch, presses, debounce } = require('./input')
 const { notice } = require('./overlay')
 const rex = require('./rex')
@@ -18,13 +19,38 @@ function matchRules(win) {
 }
 
 function start(reload) {
-  const key = 'localWM.layout'
-  const saved = JSON.parse(hs.userdefaults.get(key) || '{}')
-  const desktop = new Desktop(saved), windows = new Map()
+  const key = 'localWM.layout', modeKey = 'localWM.mode', popupKey = 'localWM.popups'
+  const override = hs.userdefaults.get(modeKey)
+  const mode = override || defaultMode, tiling = mode === 'tiling'
+  if (override === defaultMode) hs.userdefaults.clear(modeKey)
+  function toggleMode() {
+    const next = tiling ? 'normal' : 'tiling'
+    if (next === defaultMode) hs.userdefaults.clear(modeKey)
+    else hs.userdefaults.set(modeKey, next)
+    reload()
+  }
+
+  const saved = tiling ? JSON.parse(hs.userdefaults.get(key) || '{}') : {}
+  const popups = JSON.parse(hs.userdefaults.get(popupKey) || '{}')
+  const windows = new Map()
+  const desktop = tiling ? new Desktop(saved) : new NormalDesktop(windows)
+  const managed = tiling ? windows : desktop.popups
   const current = () => desktop.active.space
-  const save = () => hs.userdefaults.set(key, JSON.stringify(desktop.capture(windows)))
+  function save() {
+    if (tiling) hs.userdefaults.set(key, JSON.stringify(desktop.capture(windows)))
+  }
+  // Carry popup ownership across a reload without modifying the saved tiled layout.
+  function savePopups() {
+    const records = {}
+    for (const item of managed.values()) {
+      if (!item.summoned) continue
+      const { id, pid, summoned, popupSize } = item
+      records[id] = { id, pid, summoned, popupSize, parked: tiling ? !item.workspace : !item.display }
+    }
+    hs.userdefaults.set(popupKey, JSON.stringify(records))
+  }
   const checkpoint = debounce(0.1, save), refresh = debounce(0.02, () => reconcile())
-  const indicator = require('./wm/indicator').create()
+  const indicator = tiling ? require('./wm/indicator').create() : null
   let activation, resolving, debugging = false, controls, picker
 
   function focused() {
@@ -64,10 +90,11 @@ function start(reload) {
   }
 
   function render(selecting = false) {
-    const raised = placement.apply(desktop, windows, render)
-    const target = current().latest()
+    const raised = placement.apply(desktop, managed, render)
     controls?.refresh()
+    if (!tiling) return raised
     checkpoint()
+    const target = current().latest()
     if (debugging) console.log(`${desktop.active.name}:${current().name} focus=${target?.id} columns=${current().columns.length}`)
     indicator.update(desktop.displays)
     if (activation) for (const item of raised) activation.raised.add(item)
@@ -76,25 +103,25 @@ function start(reload) {
   }
 
   function select(item) {
-    if (item && (item.inactive || !item.workspace || windows.get(item.id) !== item)) return
+    if (item && (item.inactive || (tiling && !item.workspace) || windows.get(item.id) !== item)) return
     cancelActivation()
-    if (item) {
+    if (tiling && item) {
       desktop.show(item.workspace)
       item.workspace.select(item)
     }
-    const raised = render(true)
+    const raised = tiling ? render(true) : null
     if (!item) {
       // Don't leave typing directed at a parked window on an empty workspace.
       hs.application.fromPID(hs.appinfo.pid)?.activate(false)
       return
     }
     const actual = focused()
-    if (actual === item && !raised.size) return
-    expectFocus(item, raised)
+    if (actual === item && !raised?.size) return
+    if (tiling) expectFocus(item, raised)
     if (actual !== item) {
       item.window.becomeMain()
       if (actual?.pid !== item.pid) item.window.application?.setFrontmost(false)
-      if (!raised.has(item)) item.window.raise()
+      if (!raised?.has(item)) item.window.raise()
     }
   }
 
@@ -102,19 +129,25 @@ function start(reload) {
     const app = win.application, id = win.id, original = win.frame?.toJSON()
     if (!original || !app || !id || !win.isStandard || app.pid === hs.appinfo.pid) return
     if (resolving && !summoned && app.bundleID === rex.appID) return
-    const rule = matchRules(win), screen = win.screen
+    const rule = tiling ? matchRules(win) : {}, screen = win.screen
     const item = { id, pid: app.pid, bundle: app.bundleID, appName: app.name, original, originalScreen: screen?.uuid,
       window: win, rule, floating: summoned || rule.floating }
     windows.set(id, item)
     if (summoned) return item
     const record = saved.windows?.[id]
-    if (record && record.pid === app.pid && record.bundle === app.bundleID) {
-      if (record.summoned && rex.restore(win, record)) {
-        item.summoned = record.summoned
-        item.popupSize = record.popupSize
-        item.floating = true
-        if (!record.workspace) return item
+    const popup = popups[id] || (record?.summoned && record)
+    if (popup && rex.restore(win, popup)) {
+      item.summoned = popup.summoned
+      item.popupSize = popup.popupSize
+      item.floating = true
+      if (!tiling) {
+        desktop.popups.set(id, item)
+        if (!popup.parked) item.display = screen?.uuid || desktop.active.id
       }
+      if (popup.parked ?? !popup.workspace) return item
+    }
+    if (!tiling) return item
+    if (record && record.pid === app.pid && record.bundle === app.bundleID) {
       if (desktop.spaces[record.workspace] && record.summoned === item.summoned &&
           record.ruleWorkspace === rule.workspace && record.ruleFloating === rule.floating) {
         desktop.spaces[record.workspace].restore(item, saved.windows)
@@ -146,6 +179,8 @@ function start(reload) {
     placement.invalidate(item)
     item.workspace?.remove(item)
     windows.delete(item.id)
+    if (!tiling) desktop.popups.delete(item.id)
+    delete popups[item.id]
     if (saved.windows) delete saved.windows[item.id]
   }
 
@@ -155,8 +190,12 @@ function start(reload) {
   const spaceChanged = () => registry.request()
 
   function reconcile(force = false) {
-    const before = current().latest()
+    const before = current()?.latest()
     let changed = registry.sync(force) || force
+    if (!tiling) {
+      if (changed && managed.size) render()
+      return
+    }
     const item = focused()
     if (activation && (current().latest() !== activation.target || !activation.input.isEnabled() ||
         item && item.pid !== activation.target.pid && !activation.raised.has(item))) cancelActivation()
@@ -180,12 +219,18 @@ function start(reload) {
     picker?.cancel()
     controls?.hide()
     desktop.update(displays, hs.screen.main()?.uuid)
-    indicator.refresh(desktop.displays)
-    for (const item of windows.values()) placement.invalidate(item)
+    indicator?.refresh(desktop.displays)
+    for (const item of managed.values()) placement.invalidate(item)
     reconcile(true)
   }
 
   function park(item) {
+    if (!tiling) {
+      item.display = undefined
+      render()
+      if (focused() === item) select(desktop.windows()[0])
+      return
+    }
     const space = item.workspace
     if (!space) return
     const restore = focused() === item && space === current()
@@ -224,11 +269,12 @@ function start(reload) {
           item.summoned = target
           item.popupSize = popup ? { w: 710, h: 200 } : undefined
           item.zoom = false
-          space.add(item, true)
+          if (tiling) space.add(item, true)
+          else { desktop.show(item); render() }
           select(item)
           async function ensureFocus() {
             const deadline = Date.now() + 1000
-            while (uninterrupted() && item.workspace === current()) {
+            while (uninterrupted() && (tiling ? item.workspace === current() : item.display)) {
               if (focused() === item) return true
               if (Date.now() >= deadline) throw new Error('Cannot focus Rex float')
               await new Promise(resolve => hs.timer.doAfter(0.02, resolve))
@@ -255,12 +301,13 @@ function start(reload) {
     if (!w?.application) return null
     const item = windows.get(w.id)
     return { id: w.id, app: w.application.name, bundle: w.application.bundleID, title: w.title,
-      rules: matchRules(w), managed: !!item, workspace: item?.workspace?.name, floating: item?.floating, frame: w.frame }
+      rules: tiling ? matchRules(w) : undefined, managed: managed.has(w.id),
+      workspace: item?.workspace?.name, floating: item?.floating, frame: w.frame }
   }
 
   function status() {
     const workspaces = {}, inactive = {}, parked = []
-    for (const s of Object.values(desktop.spaces)) {
+    for (const s of Object.values(desktop.spaces || {})) {
       if (!s.recent.length && !desktop.displayFor(s)) continue
       workspaces[s.name] = { mode: s.mode, bsp: s.bsp?.capture(), tile: s.latest(false)?.id,
         recent: s.recent.map(i => i.id), floats: s.recent.filter(i => i.floating).map(i => i.id),
@@ -271,8 +318,8 @@ function start(reload) {
       if (i.placement && !i.placement.target.w) parked.push(i.id)
     }
     const displays = desktop.displays.map(d => ({ id: d.id, name: d.name, alias: d.alias, area: d.area,
-      workspace: d.space.name, previous: d.previous?.name }))
-    return { active: current().name, focused: focused()?.id, debug: debugging, displays, workspaces, inactive, parked }
+      workspace: d.space?.name, previous: d.previous?.name }))
+    return { mode, active: current()?.name, focused: focused()?.id, debug: debugging, displays, workspaces, inactive, parked }
   }
 
   const filter = hs.windowfilter.create(win => win.isStandard)
@@ -282,7 +329,8 @@ function start(reload) {
     'windowFullscreened', 'windowUnfullscreened', 'windowAllowed', 'windowRejected']
   function change(win, app, event) {
     if (win && event === 'windowMoved') {
-      const item = windows.get(win.id)
+      const item = managed.get(win.id)
+      if (!tiling && !item) return
       if (item && !item.inactive && !item.window.isFullscreen) {
         if (placement.moved(item)) checkpoint()
         return
@@ -301,9 +349,11 @@ function start(reload) {
     cancelActivation()
     picker?.stop()
     controls?.stop()
-    indicator.destroy()
-    try { if (desktop.active) save() } finally {
-      for (const item of windows.values()) {
+    indicator?.destroy()
+    try {
+      if (desktop.active) { save(); savePopups() }
+    } finally {
+      for (const item of managed.values()) {
         try { placement.release(item) } catch (error) { console.warn(String(error)) }
       }
     }
@@ -318,7 +368,7 @@ function start(reload) {
     screens()
     try { picker = require('./wm/picker').start(desktop, focused, select) }
     catch (error) { console.error(String(error)); notice('Window picker unavailable') }
-    controls = require('./wm/controls').start(desktop, { select, render, inspect, reload, summon, picker })
+    controls = require('./wm/controls').start(desktop, { select, render, inspect, reload, toggleMode, summon, picker })
   } catch (error) { stop(); throw error }
   return { inspect, status, reconcile: screens, debug: enabled => debugging = !!enabled, summon, stop,
     parkPopup: (win, valid) => enqueue(() => {

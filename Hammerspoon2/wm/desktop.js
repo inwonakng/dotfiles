@@ -21,6 +21,12 @@ class Desktop {
     }
   }
 
+  windows(all) {
+    const current = this.active.space, spaces = [current]
+    if (all) for (const name of workspaces.names) if (name !== current.name) spaces.push(this.spaces[name])
+    return spaces.flatMap(space => space.recent.filter(item => !item.inactive))
+  }
+
   displayFor(space) { return this.displays.find(d => d.space === space) }
 
   update(screens, main) {

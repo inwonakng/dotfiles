@@ -1,4 +1,5 @@
 module.exports = {
+  mode: "tiling", // "tiling" or "normal". Ctrl-W 3 toggles and remembers the choice.
   layout: {
     default: "scrolling",
     gap: 5,

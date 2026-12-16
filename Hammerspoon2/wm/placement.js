@@ -143,9 +143,18 @@ function apply(desktop, windows, reflow) {
     list.push({ item, target, area, reflow, write: !matches(item, target, actual),
       moveOnly: actual && actual.w === target.w && actual.h === target.h })
   }
-  for (const d of [desktop.active, ...desktop.displays.filter(d => d !== desktop.active)]) {
+  const active = desktop.active
+  for (const d of [active, ...desktop.displays.filter(d => d !== active)]) {
     const { space, full, area } = d
     if (!corner || full.x + full.w - 1 > corner.x) corner = { x: full.x + full.w - 1, y: full.y + full.h - 1 }
+    if (!space) {
+      for (const item of windows.values()) {
+        if (item.inactive || item.display !== d.id) continue
+        visible.set(item, floatFrame(item, area))
+        prepare(batch, item, visible.get(item), area)
+      }
+      continue
+    }
     d.folded = false
     for (const [item, f] of space.frames(area)) {
       if (desktop.displays.some(({ full: a }) => a !== full && f.x < a.x + a.w && f.x + f.w > a.x &&
@@ -177,7 +186,7 @@ function apply(desktop, windows, reflow) {
     }
   }
   for (const c of batch) if (c.write || (c.item.summoned && c.area)) verify(c.item)
-  for (const d of desktop.displays) stack(d, visible, raised)
+  for (const d of desktop.displays) if (d.space) stack(d, visible, raised)
   return raised
 }
 
