@@ -83,7 +83,8 @@ async function setup(s) {
     if (!x && !y) return
     const p = hs.mouse.absolutePosition()
     if (!nav.contains(areas[selected].frame, p)) return
-    const event = tap.makeScrollWheelEvent(x, y, p.x, p.y)
+    // Positive wheel deltas scroll left and up.
+    const event = tap.makeScrollWheelEvent(-x, -y, p.x, p.y)
     if (event) { event.flags = []; event.post() }
   }
   function tick() {
@@ -123,7 +124,7 @@ async function setup(s) {
     else if (repeated) {
       for (const page of pages) if (page.key === key && page.expires) page.expires = expires
     } else {
-      const distance = areas[selected].frame.h * (key === 'd' ? 0.5 : -0.5)
+      const distance = areas[selected].frame.h * (key === 'd' ? 0.25 : -0.25)
       pages.push({ key, distance, expires, started: time, delivered: 0, speed: distance / 0.08 })
     }
     if (!timer) {
