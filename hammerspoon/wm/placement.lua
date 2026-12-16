@@ -15,6 +15,53 @@ local function overlapsOther(frame, display, displays)
     return false
 end
 
+-- macOS cannot clip a window at a shared edge. Slide it back onto its
+-- display, behind the nearer columns. Raise only if the order is wrong.
+local function stackPreviews(space, visible)
+    local anchor = space:latest(false)
+    local center
+    for i, column in ipairs(space.columns) do
+        if column == anchor.column then center = i; break end
+    end
+    local rank, layers = {}, {}
+    for i, column in ipairs(space.columns) do
+        local depth = math.abs(i - center)
+        for _, item in ipairs(column) do
+            if visible[item] then
+                rank[item.id] = depth
+                layers[depth] = layers[depth] or {}
+                table.insert(layers[depth], item)
+            end
+        end
+    end
+    local front = space.recent[1]
+    if front.floating then
+        layers[-1] = {}
+        for _, item in ipairs(space.recent) do
+            if item.floating then
+                rank[item.id] = -1
+                table.insert(layers[-1], item)
+            end
+        end
+    end
+    local deepest, repair = -1, false
+    for _, id in ipairs(hs.window._orderedwinids()) do
+        local depth = rank[id]
+        if depth then
+            if depth < deepest then repair = true end
+            deepest = math.max(deepest, depth)
+        end
+    end
+    if not repair then return end
+    for level = deepest - 1, -1, -1 do
+        local layer = layers[level] or {}
+        for i = #layer, 1, -1 do
+            if layer[i] ~= front then layer[i].window:raise() end
+        end
+    end
+    front.window:raise()
+end
+
 local function floatFrame(item, area)
     if item.zoom then return area end
     local f = item.floatFrame or item.original
@@ -52,15 +99,19 @@ end
 function Placement.apply(desktop, windows)
     -- Keep one pixel at an outside corner so macOS will accept the move.
     local corner
-    local visible = {}
+    local visible, folded = {}, {}
     for _, display in ipairs(desktop.displays) do
         local f = display.full
         if not corner or f.x + f.w - 1 > corner.x then
             corner = { x = f.x + f.w - 1, y = f.y + f.h - 1 }
         end
         for item, frame in pairs(display.space:frames(display.area)) do
-            -- A column peeking in at a shared edge would cover the next screen.
-            if not overlapsOther(frame, display, desktop.displays) then visible[item] = frame end
+            if overlapsOther(frame, display, desktop.displays) then
+                local area = display.area
+                frame.x = math.max(area.x, math.min(frame.x, area.x + area.w - frame.w))
+                folded[display.space] = true
+            end
+            visible[item] = frame
         end
         for _, item in ipairs(display.space.recent) do
             if item.floating then visible[item] = floatFrame(item, display.area) end
@@ -70,6 +121,7 @@ function Placement.apply(desktop, windows)
         if not visible[item] then place(item, corner) end
     end
     for item, frame in pairs(visible) do place(item, frame) end
+    for space in pairs(folded) do stackPreviews(space, visible) end
 end
 
 function Placement.release(item)

@@ -10,6 +10,20 @@ local M = {}
 local desktop, windows, keys
 local filter, refresh, screenWatcher, indicator, picker
 local resolving, guard
+local debugging = false
+
+local function matchRules(bundle, app, title)
+    local result = { floating = false, matches = {} }
+    for index, rule in ipairs(rules) do
+        if (not rule.bundle or rule.bundle == bundle) and (not rule.app or rule.app == app)
+            and (not rule.title or title:find(rule.title)) then
+            table.insert(result.matches, index)
+            if rule.workspace then result.workspace = rule.workspace end
+            if rule.floating ~= nil then result.floating = rule.floating end
+        end
+    end
+    return result
+end
 
 local function focused()
     local win = hs.window.focusedWindow()
@@ -22,6 +36,11 @@ end
 
 local function render()
     Placement.apply(desktop, windows)
+    if debugging then
+        local focus, tile = current().recent[1], current():latest(false)
+        log.i(string.format("%s:%s focus=%s tile=%s columns=%d", desktop.active.name, current().name,
+            focus and focus.id or "-", tile and tile.id or "-", #current().columns))
+    end
     local labels = {}
     for i, display in ipairs(desktop.displays) do
         labels[i] = { name = display.name, workspace = display.space.name, mode = "scrolling" }
@@ -73,12 +92,12 @@ local function track(win, summoned)
     -- Rex creates a generic window before it has a title. Let resolve identify
     -- the exact AX window before admitting it, so it never becomes a column.
     if resolving and not summoned and bundle == "com.superlogical.rex" then return end
-    local name, floating = rules(bundle, app:name(), win:title() or "")
+    local rule = matchRules(bundle, app:name(), win:title() or "")
     local item = { id = id, window = win, bundle = bundle, appName = app:name(), pid = app:pid(),
-        original = win:frame(), floating = summoned or floating }
+        original = win:frame(), floating = summoned or rule.floating, rule = rule }
     windows[id] = item
     if not summoned then
-        local space = desktop.spaces[name]
+        local space = desktop.spaces[rule.workspace]
         if not space then
             local screen = win:screen()
             local uuid = screen and screen:getUUID()
@@ -140,6 +159,77 @@ local function updateScreens()
     if filter then reconcile() end
 end
 
+-- Titles can arrive after the AX window. Only apply changed properties so
+-- ordinary tab switches don't undo a manual move or float toggle.
+local function titleChanged(win)
+    local item = windows[win:id()]
+    if not item or not item.workspace or item.summoned then return end
+    local prev = item.rule
+    local rule = matchRules(item.bundle, item.appName, win:title() or "")
+    item.rule = rule
+    local space = item.workspace
+    if rule.workspace and rule.workspace ~= prev.workspace then space = desktop.spaces[rule.workspace] end
+    if rule.floating ~= prev.floating then item.floating = rule.floating end
+    if space ~= item.workspace or item.floating ~= (item.column == nil) then
+        item.zoom = nil
+        space:add(item, focused() == item)
+        refresh:start()
+    end
+end
+
+function M.debug(enabled)
+    debugging = enabled == true
+    return debugging
+end
+
+function M.reconcile()
+    -- Invalidate cached placements as well as re-reading membership and screens.
+    updateScreens()
+end
+
+function M.inspect()
+    local win = hs.window.focusedWindow()
+    local app = win and win:application()
+    if not app then return nil end
+    local item = windows[win:id()]
+    local title = win:title() or ""
+    return { id = win:id(), app = app:name(), bundle = app:bundleID(), title = title,
+        rules = matchRules(app:bundleID(), app:name(), title), managed = item ~= nil,
+        workspace = item and item.workspace and item.workspace.name, floating = item and item.floating,
+        frame = tostring(win:frame()) }
+end
+
+function M.status()
+    local native = focused()
+    local state = { active = current().name, focused = native and native.id, debug = debugging,
+        displays = {}, workspaces = {}, parked = {} }
+    for i, display in ipairs(desktop.displays) do
+        state.displays[i] = { name = display.name, workspace = display.space.name,
+            previous = display.previous and display.previous.name, area = tostring(display.area) }
+    end
+    for name, space in pairs(desktop.spaces) do
+        if #space.recent > 0 or desktop:displayFor(space) then
+            local tile = space:latest(false)
+            local summary = { tile = tile and tile.id, recent = {}, columns = {}, floats = {} }
+            for _, item in ipairs(space.recent) do
+                table.insert(summary.recent, item.id)
+                if item.floating then table.insert(summary.floats, item.id) end
+            end
+            for i, column in ipairs(space.columns) do
+                local rows = {}
+                for j, item in ipairs(column) do rows[j] = item.id end
+                summary.columns[i] = { width = column.width, rows = rows }
+            end
+            state.workspaces[name] = summary
+        end
+    end
+    for id, item in pairs(windows) do
+        if item.placed and not item.placed.w then table.insert(state.parked, id) end
+    end
+    table.sort(state.parked)
+    return state
+end
+
 local function pickerEntries(all, done)
     local entries = {}
     local function add(space)
@@ -187,7 +277,10 @@ local function bindKeys()
     end
     bind(alt, "tab", function() switch(desktop.active.previous) end)
     for key, step in pairs({ ["["] = -1, ["]"] = 1 }) do
-        bind(alt, key, function() desktop:step(step); selectItem(current().recent[1]) end)
+        bind(alt, key, function() switch(desktop:adjacent(step).space) end)
+        bind(shift, key, function(_, item)
+            if item and #desktop.displays > 1 then switch(desktop:adjacent(step).space, true) end
+        end)
     end
     for key, vector in pairs({ h = {-1, 0}, j = {0, 1}, k = {0, -1}, l = {1, 0} }) do
         local dx, dy = table.unpack(vector)
@@ -208,6 +301,7 @@ local function bindKeys()
         if item and item.column and #item.column > 1 then space:move(item, 1, 0); render() end
     end)
     bind(alt, "e", finder)
+    bind(shift, "d", function() hs.alert.show(hs.inspect(M.inspect()), 5) end)
     bind(alt, "f", function(space, item)
         local target = item and space:latest(not item.floating)
         if target then selectItem(target) end
@@ -310,6 +404,13 @@ end
 function M.start()
     assert(#hs.application.applicationsForBundleID("git.acsandmann.rift") == 0, "Stop Rift before starting wm")
     desktop, windows, keys = Desktop.new(), {}, {}
+    for index, rule in ipairs(rules) do
+        local message = "Invalid wm/rules.lua entry " .. index
+        assert(rule.app or rule.bundle or rule.title, message)
+        assert(rule.workspace == nil or desktop.spaces[rule.workspace], message)
+        assert(rule.floating == nil or type(rule.floating) == "boolean", message)
+        if rule.title then assert(pcall(string.find, "", rule.title), message) end
+    end
     jobs.start(log)
     indicator = Indicator.new()
     updateScreens()
@@ -324,6 +425,7 @@ function M.start()
     filter = wf.new(false):setDefaultFilter({ visible = true, fullscreen = false,
         currentSpace = true, allowRoles = "AXStandardWindow" })
     filter:subscribe({ wf.windowAllowed, wf.windowRejected, wf.windowFocused }, function() refresh:start() end)
+    filter:subscribe(wf.windowTitleChanged, titleChanged)
     filter:subscribe(wf.windowMoved, function(win)
         local item = windows[win:id()]
         if item and item.placed and item.placed.w and item.floating and not item.zoom and not item.summoned then

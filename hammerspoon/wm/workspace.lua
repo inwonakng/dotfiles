@@ -72,10 +72,10 @@ function Workspace:neighbor(item, dx, dy)
         if #floats == 1 then return self:latest(false) end
         return floats[(indexOf(floats, item) - 1 + dx) % #floats + 1]
     end
-    local column = self.columns[indexOf(self.columns, item.column) + dx]
-    if not column then return end
     local row = indexOf(item.column, item)
-    return column[dx == 0 and row + dy or math.min(row, #column)]
+    if dy ~= 0 then return item.column[row + dy] or self:latest(true) end
+    local column = self.columns[indexOf(self.columns, item.column) + dx]
+    if column then return column[math.min(row, #column)] end
 end
 
 function Workspace:move(item, dx, dy)

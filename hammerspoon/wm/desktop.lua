@@ -54,11 +54,10 @@ function Desktop:show(space)
     end
 end
 
-function Desktop:step(direction)
+function Desktop:adjacent(direction)
     for i, display in ipairs(self.displays) do
         if display == self.active then
-            self.active = self.displays[(i - 1 + direction) % #self.displays + 1]
-            return
+            return self.displays[(i - 1 + direction) % #self.displays + 1]
         end
     end
 end

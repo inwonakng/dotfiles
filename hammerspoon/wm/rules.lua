@@ -1,22 +1,30 @@
-local routes = {
-    ["com.apple.mail"] = "M", ["com.tinyspeck.slackmacgap"] = "M",
-    ["com.apple.iCal"] = "C", ["com.apple.Safari"] = "0",
-    ["org.mozilla.firefox"] = "2", ["com.mitchellh.ghostty"] = "1",
-    ["com.apple.Notes"] = "N", ["md.obsidian"] = "N",
-    ["net.sourceforge.skim-app.skim"] = "V", ["org.zotero.zotero"] = "R",
-    ["Cisco-Systems.Spark"] = "W", ["com.microsoft.teams2"] = "W", ["us.zoom.xos"] = "W",
-    ["com.valvesoftware.steam.helper"] = "G", ["unity.Klei.Oxygen Not Included"] = "G",
-}
-local floats = {
-    ["com.apple.finder"] = true, ["com.apple.ActivityMonitor"] = true,
-    ["com.apple.systempreferences"] = true, ["ch.protonvpn.mac"] = true,
-    ["com.cisco.secureclient.gui"] = true,
-}
+-- Match app name or bundle ID exactly; title is a Lua pattern. All fields
+-- on a rule must match. Later rules override only the properties they set.
+-- Use Alt+Shift+D to see the focused window's properties and matching rules.
+return {
+    { bundle = "com.apple.mail", workspace = "M" },
+    { bundle = "com.tinyspeck.slackmacgap", workspace = "M" },
+    { bundle = "com.apple.iCal", workspace = "C" },
+    { bundle = "com.apple.Safari", workspace = "0" },
+    { bundle = "org.mozilla.firefox", workspace = "2" },
+    { bundle = "com.mitchellh.ghostty", workspace = "1" },
+    { bundle = "com.apple.Notes", workspace = "N" },
+    { bundle = "md.obsidian", workspace = "N" },
+    { bundle = "net.sourceforge.skim-app.skim", workspace = "V" },
+    { bundle = "org.zotero.zotero", workspace = "R" },
+    { bundle = "Cisco-Systems.Spark", workspace = "W" },
+    { bundle = "com.microsoft.teams2", workspace = "W" },
+    { bundle = "us.zoom.xos", workspace = "W" },
+    { bundle = "com.valvesoftware.steam.helper", workspace = "G" },
+    { bundle = "unity.Klei.Oxygen Not Included", workspace = "G" },
 
-return function(bundle, name, title)
-    local floating = floats[bundle] or name == "Local Relay"
-        or (bundle == "com.apple.Safari" and title == "Bitwarden")
-        or (bundle == "org.mozilla.firefox" and title:find("Extension: (Bitwarden Password Manager)", 1, true))
-        or (bundle == "org.zotero.zotero" and title:find("Move to Trash", 1, true))
-    return routes[bundle], not not floating
-end
+    { bundle = "com.apple.finder", floating = true },
+    { bundle = "com.apple.ActivityMonitor", floating = true },
+    { bundle = "com.apple.systempreferences", floating = true },
+    { bundle = "ch.protonvpn.mac", floating = true },
+    { bundle = "com.cisco.secureclient.gui", floating = true },
+    { app = "Local Relay", floating = true },
+    { bundle = "com.apple.Safari", title = "^Bitwarden$", floating = true },
+    { bundle = "org.mozilla.firefox", title = "Extension: %(Bitwarden Password Manager%)", floating = true },
+    { bundle = "org.zotero.zotero", title = "Move to Trash", floating = true },
+}
