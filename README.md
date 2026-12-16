@@ -8,13 +8,13 @@ Use platform specific .sh file in the root directory
 
 After cloning this repository, either symlink the full script like this:
 
-```bash
+```sh
 ln -s $PATH_TO_DOTFILES/bash/bashrc/default.sh $HOME/.bashrc
 ```
 
 OR just include this line in your existing `.bashrc`:
 
-```bash
+```sh
 source $PATH_TO_DOTFILES/bash/bashrc/extras.sh
 ```
 
@@ -22,7 +22,7 @@ source $PATH_TO_DOTFILES/bash/bashrc/extras.sh
 
 Most apps here use the `~/.config` directory as their config home. Symlink the directory something like this:
 
-```bash
+```sh
 ln -sn $PATH_TO_DOTFILES/$APP_NAME $HOME/.config/
 ```
 
@@ -41,12 +41,14 @@ Vim is an exception. link to `~/.vim`
   - [obsidian.nvim](https://github.com/obsidian-nvim/obsidian.nvim) plugin used for desktop neovim integration. Using [templater](https://github.com/silentvoid13/Templater) for templating daily notes (so that it also works on mobile)
 - [conda](https://www.anaconda.com/docs/getting-started/miniconda/main) package manager. used for global binaries only
   - [pixi](https://pixi.prefix.dev/latest/) project-based package manager. used for actual projects
-- [karabiner](https://karabiner-elements.pqrs.org) keyborad remapper
+- [karabiner](https://karabiner-elements.pqrs.org) keyboard remapper. pretty much just for mapping caps lock to ctrl.
 - [Hammerspoon](https://www.hammerspoon.org) scriptable automation tool. can do arbitrary things
   - we also use this for:
     - window management (tiling, scrolling)
     - keyboard scrolling
     - vim-like navigation for clicking things
+    - Press `Alt+shift+b` to display information about current window to add it to rules
+    - Press `Alt+ctrl+b` to display information about current display to add it to rules
 - [Zotero](https://www.zotero.org) paper manager
   - [Pi research workspace and reader bridge](https://github.com/inwonakng/zotero-tools/blob/main/zotero/README.md): ordinary Pi in
     `~/agents/zotero`, with on-demand current-paper context and PDF images.
@@ -56,13 +58,13 @@ Vim is an exception. link to `~/.vim`
 
 - In order to match the versions of software used across different machines, I am creating symlinks of binaries installed from conda (tmux, git) on machines that I don't have root access on.
 
-```bash
+```sh
 ln -sn $PATH_TO_APP $HOME/.local/bin
 ```
 
 and in my shell config file, I have added the following line:
 
-```bash
+```sh
 export PATH=$HOME/.local/bin:$PATH
 ```
 
@@ -84,8 +86,7 @@ appropriate `~/.local/bin/$ARCH$` folder
 
 On servers without sudo, we can use
 
-```
-
+```sh
 curl -fsSL https://pkgs.superlogical.com/rex/install.sh | sh -s -- --user
 ```
 
@@ -101,3 +102,7 @@ to install into `~/.local/bin/rex`.
 - ripgrep
 - tree-sitter-cli (may need to use npm or cargo. apt is very out of date)
 - python3-dev (on top of python3)
+
+**Hammerspoon**
+
+- requires screen recording (for tab switcher) and accessibility permissions (for window management)

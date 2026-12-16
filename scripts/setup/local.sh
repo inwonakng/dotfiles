@@ -9,7 +9,6 @@ mkdir -p ~/.config
 ln -snf ~/dotfiles/vim ~/.vim
 ln -snf ~/dotfiles/osx/.latexmkrc ~/.latexmkrc
 ln -snf ~/dotfiles/ipython ~/.ipython
-ln -snf ~/dotfiles/hammerspoon ~/.hammerspoon
 ln -snf ~/dotfiles/ghostty ~/.config/ghostty
 ln -snf ~/dotfiles/rex ~/.config/rex
 ln -snf ~/dotfiles/karabiner ~/.config/karabiner
@@ -19,6 +18,7 @@ ln -snf ~/dotfiles/litenvim/ ~/.config/nvim
 ln -snf ~/dotfiles/tmux ~/.config/tmux
 ln -snf ~/dotfiles/tmux/tmux.conf.local ~/.config/tmux/tmux.conf
 ln -snf ~/dotfiles/pi ~/.pi
+ln -snf ~/dotfiles/Hammerspoon2 ~/.config/Hammerspoon2
 
 # macos text system keybindings (C-d/C-u page down/up, e.g. in Alfred)
 mkdir -p ~/Library/KeyBindings
