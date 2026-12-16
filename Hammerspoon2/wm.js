@@ -149,35 +149,14 @@ function start() {
     if (saved.windows) delete saved.windows[item.id]
   }
 
-  const titles = new Set()
+  const registry = require('./wm/registry').create(windows, {
+    track, drop, invalidate: placement.invalidate, titleChanged, refresh,
+  })
+  const spaceChanged = () => registry.request()
+
   function reconcile(force = false) {
-    const before = current().latest(), seen = new Set()
-    let changed = force
-    const spaces = hs.screen.spacesAvailable()
-    for (const win of hs.window.allWindows()) {
-      if (!win.isStandard || !win.id) continue
-      seen.add(win.id)
-      let item = windows.get(win.id)
-      if (item && item.pid !== win.pid) { drop(item); item = undefined }
-      if (!item) {
-        item = track(win)
-        if (!item) continue
-        changed = true
-      }
-      item.window = win
-      const reason = win.application?.isHidden ? 'hidden' : win.isMinimized ? 'minimized' : win.isFullscreen ? 'fullscreen'
-        : spaces && !win.spaces.some(s => s.isCurrent) ? 'space' : undefined
-      if (item.inactive !== reason) {
-        item.inactive = reason
-        placement.invalidate(item)
-        changed = true
-      }
-      if (titles.has(item.id) && titleChanged(item)) changed = true
-    }
-    titles.clear()
-    for (const item of windows.values()) {
-      if (!seen.has(item.id) && !hs.window.forID(item.id)) { drop(item); changed = true }
-    }
+    const before = current().latest()
+    let changed = registry.sync(force) || force
     const item = focused()
     if (activation && (current().latest() !== activation.target || !activation.input.isEnabled() ||
         item && item.pid !== activation.target.pid && !activation.raised.has(item))) cancelActivation()
@@ -265,7 +244,7 @@ function start() {
         } finally {
           resolving = false
           unwatch(guard)
-          refresh()
+          registry.request(hs.application.matchingBundleID(rex.appID)?.pid)
         }
       })
     } finally { pending.delete(target) }
@@ -309,13 +288,14 @@ function start() {
         return
       }
     }
-    if (win && event === 'windowTitleChanged') titles.add(win.id)
-    refresh()
+    if (win && event === 'windowTitleChanged') registry.title(win)
+    else registry.request(win?.pid)
   }
   function stop() {
     filter.pause()
+    registry.stop()
     hs.screen.off('change', screens)
-    hs.screen.off('spaceChange', refresh)
+    hs.screen.off('spaceChange', spaceChanged)
     hs.power.off('systemDidWake', screens)
     hs.power.off('screensDidWake', screens)
     cancelActivation()
@@ -329,9 +309,10 @@ function start() {
     }
   }
   try {
+    registry.start()
     for (const event of events) filter.on(event, change)
     hs.screen.on('change', screens)
-    hs.screen.on('spaceChange', refresh)
+    hs.screen.on('spaceChange', spaceChanged)
     hs.power.on('systemDidWake', screens)
     hs.power.on('screensDidWake', screens)
     screens()
