@@ -3,6 +3,7 @@
 const appEvents = ['didLaunch', 'didActivate', 'didHide', 'didUnhide', 'didChangeActivationPolicy']
 const retryDelays = [0.1, 0.2, 0.4]
 const missingGraceMs = 500
+const recoveryRetryMs = 2000
 
 function create(windows, { track, drop, forgetMissing, invalidate, titleChanged, refresh, log }) {
   const processes = new Map(), dirty = new Set(), titles = new Set(), terminated = new Set()
@@ -65,7 +66,8 @@ function create(windows, { track, drop, forgetMissing, invalidate, titleChanged,
     }
     const native = ax?.attributeValue('AXWindows')
     const seen = new Set()
-    let incomplete = !native || (!process.observer && !process.unsupported)
+    let incomplete = !native || (!process.observer && !process.unsupported), deadline
+    function retryAt(time) { deadline = Math.min(deadline ?? time, time) }
     function observe(item, win) {
       item.window = win
       item.missingSince = undefined
@@ -75,7 +77,7 @@ function create(windows, { track, drop, forgetMissing, invalidate, titleChanged,
       else if (win.isFullscreen) reason = 'fullscreen'
       else if (spaces) {
         const membership = win.spaces
-        if (!membership.length) { incomplete = true; reason = 'unknown' }
+        if (!membership.length) { retryAt(Date.now() + recoveryRetryMs); reason = 'unknown' }
         else if (!membership.some(s => s.isCurrent)) reason = 'space'
       }
       if (item.inactive !== reason) {
@@ -101,17 +103,16 @@ function create(windows, { track, drop, forgetMissing, invalidate, titleChanged,
       observe(item, win)
     }
     for (const win of app.allWindows) discover(win)
-    // Safari web apps can expose a standard AX window that allWindows omits.
+    // Safari web apps can omit the main window from both AXWindows and allWindows.
     const expected = native?.filter(e => e.subrole === 'AXStandardWindow').length ?? 0
-    if (seen.size < expected) {
+    const omitted = [...windows.values()].some(item => item.pid === pid && !seen.has(item.id))
+    if (omitted || seen.size < expected || (!seen.size && app.kind === 'standard')) {
       discover(app.mainWindow)
       discover(app.focusedWindow)
       if (seen.size < expected) incomplete = true
     }
-    // Keep the workspace slot but don't place or focus a stale AX window.
-    let deadline
     for (const item of windows.values()) {
-      if (!native || item.pid !== pid || seen.has(item.id)) continue
+      if (item.pid !== pid || seen.has(item.id)) continue
       const win = hs.window.forID(item.id)
       if (win?.pid === pid) {
         observe(item, win)
@@ -126,10 +127,16 @@ function create(windows, { track, drop, forgetMissing, invalidate, titleChanged,
         invalidate(item)
         changed = true
       }
+      // Space membership is independent of AX enumeration. Keep retrying this
+      // app while the ID still exists or AX couldn't answer at all.
+      if (!native || (spaces && hs.window.spacesForID(item.id).length)) {
+        retryAt(now + recoveryRetryMs)
+        continue
+      }
       if (recovering) continue
       const expires = item.missingSince + missingGraceMs
       if (now >= expires) { drop(item, 'missing'); changed = true; continue }
-      deadline = Math.min(deadline ?? expires, expires)
+      retryAt(expires)
     }
     if (deadline != null || incomplete || (!seen.size && app.kind === 'standard')) retry(process, deadline)
     else {

@@ -14,8 +14,14 @@ function floatFrame(item, area) {
   const f = item.floatFrame ||= item.original, source = item.floatArea ||= area
   const sx = area.w / source.w, sy = area.h / source.h
   const w = Math.min(area.w, Math.round(f.w * sx)), h = Math.min(area.h, Math.round(f.h * sy))
-  return { x: clamp(area.x + Math.round((f.x - source.x) * sx), area.x, area.w, w),
+  const target = { x: clamp(area.x + Math.round((f.x - source.x) * sx), area.x, area.w, w),
     y: clamp(area.y + Math.round((f.y - source.y) * sy), area.y, area.h, h), w, h }
+  // A window first observed while parked has no usable saved position yet.
+  if (f.x >= source.x + source.w - 1) {
+    item.floatFrame = target
+    item.floatArea = area
+  }
+  return target
 }
 
 function matches(item, target, f) {
@@ -54,6 +60,8 @@ function verify(item, request = item.placement, late = false) {
     request.check = undefined
     const { target, area } = request, actual = item.window.frame
     if (matches(item, request.fitted || target, actual)) {
+      // A settled float can drift again later without a new layout request.
+      if (area && item.floating && !item.summoned) request.corrected = false
       if (!late && item.summoned && area) verify(item, request, true)
       return
     }
@@ -89,9 +97,11 @@ function moved(item) {
   if (!request || request.check) return
   const frame = item.window.frame?.toJSON()
   if (!frame || matches(item, request.fitted || request.target, frame)) return
-  if (item.floating && !item.summoned && !item.zoom && request.area) {
+  // A delayed parking move is not a user drag. macOS may adjust its y.
+  if (item.floating && !item.summoned && !item.zoom && request.area && frame.x !== request.parkingX) {
     item.floatFrame = request.target = frame
     item.floatArea = request.area
+    request.corrected = request.failed = false
     return true
   }
   if (!request.failed) verify(item)
@@ -133,20 +143,20 @@ function stack(d, visible, raised) {
 
 function apply(desktop, windows, reflow) {
   const visible = new Map(), batch = [], outgoing = [], raised = new Set()
-  let corner
+  const right = desktop.displays.map(d => d.full).reduce((a, b) => a.x + a.w >= b.x + b.w ? a : b)
+  const corner = { x: right.x + right.w - 1, y: right.y + right.h - 1 }
   function prepare(list, item, target, area) {
     if (equal(item.placement?.target, target)) {
       item.placement.area = area
       return
     }
     const actual = item.window.frame
-    list.push({ item, target, area, reflow, write: !matches(item, target, actual),
+    list.push({ item, target, area, reflow, parkingX: corner.x, write: !matches(item, target, actual),
       moveOnly: actual && actual.w === target.w && actual.h === target.h })
   }
   const active = desktop.active
   for (const d of [active, ...desktop.displays.filter(d => d !== active)]) {
-    const { space, full, area } = d
-    if (!corner || full.x + full.w - 1 > corner.x) corner = { x: full.x + full.w - 1, y: full.y + full.h - 1 }
+    const { space, area } = d
     if (!space) {
       for (const item of windows.values()) {
         if (item.inactive || item.display !== d.id) continue
