@@ -96,7 +96,7 @@ async function setup(s) {
       gx += directions[key][0]
       gy += directions[key][1]
     }
-    const factor = 800 * (tap.currentModifiers().includes('shift') ? 2.25 : 1) / (gx && gy ? Math.SQRT2 : 1)
+    const factor = 600 * (tap.currentModifiers().includes('shift') ? 2.25 : 1) / (gx && gy ? Math.SQRT2 : 1)
     const [nextX, dx] = approach(vx, gx * factor, dt), [nextY, dy] = approach(vy, gy * factor, dt)
     vx = nextX
     vy = nextY
