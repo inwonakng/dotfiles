@@ -156,7 +156,7 @@ function apply(desktop, windows, reflow) {
   }
   const active = desktop.active
   for (const d of [active, ...desktop.displays.filter(d => d !== active)]) {
-    const { space, area } = d
+    const { space, full, area } = d
     if (!space) {
       for (const item of windows.values()) {
         if (item.inactive || item.display !== d.id) continue
