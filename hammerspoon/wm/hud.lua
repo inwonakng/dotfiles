@@ -27,10 +27,10 @@ local function panel(area, w, h, title, status, footer, bottom)
     return elements
 end
 
-local function card(elements, x, y, w, h, selected)
+local function card(elements, x, y, w, h)
     local frame = { x = x, y = y, w = w, h = h }
-    table.insert(elements, Overlay.card(frame, selected))
-    table.insert(elements, Overlay.card(frame, selected, true))
+    table.insert(elements, Overlay.card(frame, false))
+    table.insert(elements, Overlay.card(frame, false, true))
 end
 
 local function box(elements, x, y, w, h, color, radius)
@@ -92,7 +92,7 @@ function Hud.resize(display, item)
     local w, h = bsp and 352 or 224, math.max(82, #rows * 27 + 16)
     local status = string.format("%s · %.0f%% wide", bsp and "BSP" or "Scrolling", width * 100)
     local elements = panel(area, w, h + 52, "Resize · Workspace " .. space.name, status,
-        "Return to accept · Esc to cancel", true)
+        "Return or Q to accept · Esc to cancel", true)
     card(elements, 1, 28, w - 2, h)
     if bsp then miniature(elements, frames, item, area, 28 + (h - 60) / 2, edges) end
     local x = bsp and 212 or 80
@@ -115,8 +115,8 @@ function Hud.guide(desktop)
     local elements = panel(area, 600, 428, "Window manager · Workspace " .. space.name, status,
         "Use a shortcut to perform an action · Esc to dismiss")
     local x, y
-    local function section(title, left, top, selected)
-        card(elements, left, top, 294, 184, selected)
+    local function section(title, left, top)
+        card(elements, left, top, 294, 184)
         x, y = left + 13, top + 36
         table.insert(elements, text(title, x, top + 10, 260, 20, 13, blue))
     end
@@ -133,7 +133,7 @@ function Hud.guide(desktop)
         local possible = item and space:directions(item, dx, dy, area) or {}
         for name, available in pairs(actions) do available[key:upper()] = possible[name] or false end
     end
-    section("Movement", 1, 28, true)
+    section("Movement", 1, 28)
     row("Focus", { "⌥", "H", "J", "K", "L" }, item ~= nil, actions.focus)
     row("Move", { "⌥", "⇧", "H", "J", "K", "L" }, tiled, actions.move)
     row("Join", { "⌥", "⌃", "H", "J", "K", "L" }, tiled, actions.join)

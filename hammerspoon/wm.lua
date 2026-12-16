@@ -430,7 +430,9 @@ local function bindKeys()
         if space.mode == "bsp" and item then Bsp.rotate(item); render() end
     end)
     resizeMode = hs.hotkey.modal.new()
-    resizeMode:bind({}, "return", function() finishResize() end)
+    for _, key in ipairs({ "return", "q" }) do
+        resizeMode:bind({}, key, function() finishResize() end)
+    end
     resizeMode:bind({}, "escape", function() finishResize(true); render() end)
     bind(ctrl, "r", startResize)
     bind(shift, "/", toggleGuide)
