@@ -254,6 +254,39 @@ function Placement.windowMoved(item)
     end
 end
 
+-- A successful AX move can precede the window reaching its destination.
+-- Keep the old workspace in place until the incoming frames are observable.
+local parking
+local function cancelParking()
+    if parking then parking:stop(); parking = nil end
+end
+
+local function parkWhenReady(visible, outgoing)
+    if #outgoing == 0 then return end
+    local waiting = {}
+    for item in pairs(visible) do
+        local request = item.placement
+        if request.check then waiting[item] = request end
+    end
+    -- Don't hold the old workspace indefinitely if an app refuses a frame.
+    -- The existing placement checks own recovery; this only reads geometry.
+    local deadline = hs.timer.absoluteTime() + 1e8
+    local function check()
+        for item, request in pairs(waiting) do
+            if item.placement ~= request or not request.check or matches(item, request.target, item.window:frame()) then
+                waiting[item] = nil
+            end
+        end
+        if next(waiting) and hs.timer.absoluteTime() < deadline then
+            parking = hs.timer.doAfter(0.008, check)
+            return
+        end
+        parking = nil
+        commit(outgoing)
+    end
+    check()
+end
+
 -- Place the focus and its underlying tile before exposing peripheral windows.
 local function prepareIncoming(batch, display, visible)
     local space = display.space
@@ -282,6 +315,8 @@ local function prepareIncoming(batch, display, visible)
 end
 
 function Placement.apply(desktop, windows)
+    -- A newer layout supersedes any deferred moves, including a quick reversal.
+    cancelParking()
     -- Keep one pixel at an outside corner so macOS will accept the move.
     local corner
     local visible, folded = {}, {}
@@ -319,14 +354,15 @@ function Placement.apply(desktop, windows)
             return (order[a.item.id] or math.huge) > (order[b.item.id] or math.huge)
         end)
     end
-    for _, change in ipairs(outgoing) do table.insert(batch, change) end
     commit(batch)
+    parkWhenReady(visible, outgoing)
     local raised = {}
     for _, display in ipairs(desktop.displays) do stack(display, visible, folded[display.space], raised) end
     return raised
 end
 
 function Placement.release(item)
+    cancelParking()
     local request = item.placement
     Placement.invalidate(item)
     if request and item.window:id() and not item.window:isFullScreen() then
