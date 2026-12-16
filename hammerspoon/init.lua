@@ -3,6 +3,11 @@ require("hs.ipc")
 -- Keep unrelated hotkeys working if a module fails to load or start.
 local log = hs.logger.new("init")
 local started = {}
+local reloadKey = "configReloadRequested"
+hs.hotkey.bind({ "alt", "ctrl", "shift" }, "r", function()
+    hs.settings.set(reloadKey, os.time())
+    hs.reload()
+end)
 local function stop(module)
     local ok, err = pcall(module.stop)
     if not ok then log.e(tostring(err)) end
@@ -41,3 +46,11 @@ if controller then
 end
 start("scroll")
 start("hints")
+
+local requested = hs.settings.get(reloadKey)
+if requested then
+    hs.settings.clear(reloadKey)
+    if controller and os.time() - requested < 15 then
+        require("overlay").notice("✓  Hammerspoon reloaded")
+    end
+end

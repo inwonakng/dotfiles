@@ -110,6 +110,22 @@ function Workspace:neighbor(item, dx, dy, area)
     return others[math.min(row, #others)]
 end
 
+-- Focus, move, join and extract don't always have the same destinations.
+function Workspace:directions(item, dx, dy, area)
+    local other = self:neighbor(item, dx, dy, area)
+    local actions = { focus = other ~= nil }
+    if not item.column then return actions end
+    if self.mode == "bsp" then
+        actions.move = other ~= nil or Bsp.canStepOut(item, dx)
+        actions.join = other ~= nil
+        actions.extract = self.bsp:canExtract(item, dx, dy)
+    else
+        actions.move = (other and not other.floating) or (dx ~= 0 and #item.column > 1)
+        actions.join = dx ~= 0 and other ~= nil
+    end
+    return actions
+end
+
 function Workspace:move(item, dx, dy, area)
     local column = item.column
     if not column then return end

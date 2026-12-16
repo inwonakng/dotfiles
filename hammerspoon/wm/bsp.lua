@@ -229,6 +229,17 @@ local function divider(item, dx, dy)
     end
 end
 
+-- Moving past a row's last tile can still step out of an enclosing stack.
+local function outerStack(row, cross)
+    local stack = group(row, cross)
+    if stack ~= row then return stack end
+end
+
+function Bsp.canStepOut(item, dx)
+    local axis, cross = dx ~= 0 and "x" or "y", dx ~= 0 and "y" or "x"
+    return outerStack(group(item.leaf, axis), cross) ~= nil
+end
+
 function Bsp:move(item, dx, dy, area)
     local other = self:neighbor(item, dx, dy, area)
     local axis, cross = dx ~= 0 and "x" or "y", dx ~= 0 and "y" or "x"
@@ -248,23 +259,33 @@ function Bsp:move(item, dx, dy, area)
     end
 
     -- Step out of the enclosing stack, but stay inside its parent layout.
-    local stack = group(row, cross)
-    if stack == row then return end
+    local stack = outerStack(row, cross)
+    if not stack then return end
     relocate(self, item, stack, axis, before, area)
 end
 
 -- Split the whole remaining layout, even when the tile already touches
 -- the requested edge. Keep a resized outer strip intact on repeated presses.
-function Bsp:extract(item, dx, dy)
-    if not visibleParent(item.leaf) then return end
+function Bsp:canExtract(item, dx, dy)
+    if not visibleParent(item.leaf) then return false end
     local axis = dx ~= 0 and "x" or "y"
     local before = dx + dy < 0
     local edge = before and self.root.first or self.root.second
-    if self.root.axis == axis and edge == item.leaf then return end
+    return self.root.axis ~= axis or edge ~= item.leaf
+end
+
+function Bsp:extract(item, dx, dy)
+    if not self:canExtract(item, dx, dy) then return end
+    local axis = dx ~= 0 and "x" or "y"
+    local before = dx + dy < 0
     self:remove(item)
     local first, second = self.root, leaf(item)
     if before then first, second = second, first end
     self.root = split(first, second, axis)
+end
+
+function Bsp.hasSplit(item)
+    return visibleParent(item.leaf) ~= nil
 end
 
 function Bsp.rotate(item)
@@ -272,11 +293,18 @@ function Bsp.rotate(item)
     if node then node.axis = node.axis == "x" and "y" or "x" end
 end
 
-function Bsp.resize(item, dx, dy, step, original)
+function Bsp.resizeTarget(item, dx, dy, step)
     local node = divider(item, dx, dy)
     if not node then return end
+    local ratio = math.max(0.1, math.min(0.9, node.ratio + (dx + dy) * step))
+    if math.abs(ratio - node.ratio) > 1e-9 then return node, ratio end
+end
+
+function Bsp.resize(item, dx, dy, step, original)
+    local node, ratio = Bsp.resizeTarget(item, dx, dy, step)
+    if not node then return end
     original[node] = original[node] or node.ratio
-    node.ratio = math.max(0.1, math.min(0.9, node.ratio + (dx + dy) * step))
+    node.ratio = ratio
 end
 
 return Bsp
