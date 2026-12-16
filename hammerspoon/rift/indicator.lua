@@ -60,7 +60,7 @@ end
 function Indicator:update(displays)
     if #displays == 0 then self:clear(); return end
     local signature = hs.json.encode(displays)
-    if signature == self.signature and self.menu:isInMenuBar() then return end
+    if signature == self.signature and self.menu:isInMenuBar() and self.menu:icon() then return end
     local canvas = assert(hs.canvas.new({ x = 0, y = 0, w = 1, h = 18 }))
     local x, tooltip = 0, {}
     local function text(value, size, width)
@@ -97,9 +97,10 @@ function Indicator:update(displays)
     canvas:size({ w = x, h = 18 })
     local image = assert(canvas:imageFromCanvas())
     canvas:delete()
+    -- Hammerspoon accepts setIcon on a detached item but drops the image.
+    self.menu:returnToMenuBar()
     assert(self.menu:setIcon(image, true)) -- Template image follows the menu bar's light/dark appearance.
     self.menu:setTooltip(table.concat(tooltip, "\n"))
-    self.menu:returnToMenuBar()
     self.signature, self.displays, self.width = signature, displays, x
 end
 
