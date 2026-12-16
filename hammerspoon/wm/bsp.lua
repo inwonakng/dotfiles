@@ -1,0 +1,187 @@
+-- Leaves share window items with the scrolling strip, but neither layout
+-- changes the other's order or sizes. Only membership changes affect both.
+local Bsp = {}
+Bsp.__index = Bsp
+
+local function leaf(item)
+    item.leaf = { item = item }
+    return item.leaf
+end
+
+local function split(first, second, axis, ratio)
+    local node = { first = first, second = second, axis = axis, ratio = ratio or 0.5 }
+    first.parent, second.parent = node, node
+    return node
+end
+
+-- On the first switch, keep strip order and avoid a chain of tiny splits.
+function Bsp.new(columns)
+    local items = {}
+    for _, column in ipairs(columns) do
+        for _, item in ipairs(column) do table.insert(items, item) end
+    end
+    local function build(lo, hi)
+        if lo > hi then return end
+        if lo == hi then return leaf(items[lo]) end
+        local mid = (lo + hi) // 2
+        return split(build(lo, mid), build(mid + 1, hi))
+    end
+    return setmetatable({ root = build(1, #items) }, Bsp)
+end
+
+-- Bind saved leaves only after Layout has checked the window's identity.
+-- An absent or late AX window takes no space and isn't saved as a hole.
+function Bsp.restore(tree)
+    local self = setmetatable({ pending = {} }, Bsp)
+    local function restore(node)
+        if node.id then
+            local slot = {}
+            self.pending[node.id] = slot
+            return slot
+        end
+        return split(restore(node.first), restore(node.second), node.axis, node.ratio)
+    end
+    if tree then self.root = restore(tree) end
+    return self
+end
+
+local function capture(node)
+    if not node then return end
+    if node.item then return { id = node.item.id } end
+    if not node.first then return end
+    local first, second = capture(node.first), capture(node.second)
+    if not first or not second then return first or second end
+    return { first = first, second = second, axis = node.axis, ratio = node.ratio }
+end
+
+function Bsp:capture()
+    return capture(self.root)
+end
+
+local function live(node)
+    return node.item or (node.first and (live(node.first) or live(node.second)))
+end
+
+local function replace(self, parent, old, new)
+    if not parent then self.root = new
+    elseif parent.first == old then parent.first = new
+    else parent.second = new end
+    if new then new.parent = parent end
+end
+
+function Bsp:add(item, anchor, restoring)
+    local slot = restoring and self.pending and self.pending[item.id]
+    if slot then
+        self.pending[item.id] = nil
+        slot.item, item.leaf = item, slot
+        return
+    end
+    local target = anchor and anchor.leaf or self.root
+    local added = leaf(item)
+    if not target then self.root = added; return end
+    local parent = target.parent
+    replace(self, parent, target, split(target, added))
+end
+
+function Bsp:remove(item)
+    local node = item.leaf
+    local parent = node.parent
+    if parent then
+        local sibling = parent.first == node and parent.second or parent.first
+        replace(self, parent.parent, parent, sibling)
+    else
+        self.root = nil
+    end
+    item.leaf = nil
+end
+
+-- Resolve a new split once, when the display and the tile's actual aspect
+-- ratio are known. Moving the workspace between screens won't rotate it.
+function Bsp:frames(area)
+    local frames = {}
+    local function visit(node, frame)
+        if node.item then frames[node.item] = frame; return end
+        if not node.first then return end
+        if not live(node.first) then return visit(node.second, frame) end
+        if not live(node.second) then return visit(node.first, frame) end
+        node.axis = node.axis or (frame.w >= frame.h and "x" or "y")
+        local pos, size = node.axis, node.axis == "x" and "w" or "h"
+        local first = { x = frame.x, y = frame.y, w = frame.w, h = frame.h }
+        local second = { x = frame.x, y = frame.y, w = frame.w, h = frame.h }
+        local gap = math.min(5, math.max(0, frame[size] - 2))
+        local span = frame[size] - gap
+        first[size] = math.max(1, math.min(span - 1, math.floor(span * node.ratio)))
+        second[size] = math.max(1, span - first[size])
+        second[pos] = frame[pos] + frame[size] - second[size]
+        visit(node.first, first)
+        visit(node.second, second)
+    end
+    if self.root then visit(self.root, area) end
+    return frames
+end
+
+-- Only an adjacent tile across the requested edge qualifies. Prefer the
+-- one nearest the middle of that edge, with a stable top/left tie break.
+function Bsp:neighbor(item, dx, dy, area)
+    local frames = self:frames(area)
+    local f = frames[item]
+    local horizontal = dx ~= 0
+    local pos, size = horizontal and "x" or "y", horizontal and "w" or "h"
+    local cross, length = horizontal and "y" or "x", horizontal and "h" or "w"
+    local best, distance, offset, start
+    for other, g in pairs(frames) do
+        local gap = dx + dy > 0 and g[pos] - f[pos] - f[size] or f[pos] - g[pos] - g[size]
+        if gap >= 0 and g[cross] < f[cross] + f[length] and f[cross] < g[cross] + g[length] then
+            local delta = math.abs(g[cross] + g[length] / 2 - f[cross] - f[length] / 2)
+            if not best or gap < distance or (gap == distance and (delta < offset
+                or (delta == offset and g[cross] < start))) then
+                best, distance, offset, start = other, gap, delta, g[cross]
+            end
+        end
+    end
+    return best
+end
+
+function Bsp:move(item, dx, dy, area, reinsert)
+    local other = self:neighbor(item, dx, dy, area)
+    if not other then return end
+    if not reinsert then
+        item.leaf, other.leaf = other.leaf, item.leaf
+        item.leaf.item, other.leaf.item = item, other
+        return
+    end
+    self:remove(item)
+    local target, added = other.leaf, leaf(item)
+    local parent = target.parent
+    local first, second = target, added
+    if dx + dy < 0 then first, second = added, target end
+    replace(self, parent, target, split(first, second, dx ~= 0 and "x" or "y"))
+end
+
+-- An edge belongs to the nearest ancestor split facing that direction.
+-- With no direction, return the immediate visible split for rotation.
+local function divider(item, dx, dy)
+    local node = item.leaf
+    while node and node.parent do
+        local parent = node.parent
+        local first = parent.first == node
+        local sibling = first and parent.second or parent.first
+        if live(sibling) and (not dx or (parent.axis == (dx ~= 0 and "x" or "y")
+            and first == (dx + dy > 0))) then return parent end
+        node = parent
+    end
+end
+
+function Bsp.rotate(item)
+    local node = divider(item)
+    if node then node.axis = node.axis == "x" and "y" or "x" end
+end
+
+function Bsp.resize(item, dx, dy, step, original)
+    local node = divider(item, dx, dy)
+    if not node then return end
+    original[node] = original[node] or node.ratio
+    node.ratio = math.max(0.1, math.min(0.9, node.ratio + (dx + dy) * step))
+end
+
+return Bsp

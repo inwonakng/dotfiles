@@ -17,7 +17,11 @@ local function layoutIcon(mode)
             frame = { x = x, y = y, w = w, h = h },
         })
     end
-    if mode == "traditional" then
+    if mode == "bsp" then
+        rectangle(1.5, 1.5, 8, 13)
+        rectangle(12.5, 1.5, 8, 5)
+        rectangle(12.5, 8.5, 8, 5)
+    elseif mode == "traditional" then
         for _, y in ipairs({ 1.5, 8.5 }) do
             for _, x in ipairs({ 1.5, 12.5 }) do rectangle(x, y, 8, 5) end
         end
@@ -34,7 +38,8 @@ end
 function Indicator.new()
     local self = setmetatable({
         menu = assert(hs.menubar.new(false, "rift-workspace-layout")),
-        icons = { traditional = layoutIcon("traditional"), scrolling = layoutIcon("scrolling") },
+        icons = { traditional = layoutIcon("traditional"), scrolling = layoutIcon("scrolling"),
+            bsp = layoutIcon("bsp") },
         displays = {},
     }, Indicator)
     -- Let macOS finish rebuilding the menu bar before repainting the latest labels.

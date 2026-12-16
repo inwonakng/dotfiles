@@ -1,5 +1,6 @@
 -- A reload releases native frames before the next filter enumerates windows.
 -- Neither the resulting screen nor the enumeration order describes the strip.
+local Bsp = require("wm.bsp")
 local Layout = {}
 
 -- Store plain coordinates in hs.settings, not hs.geometry objects.
@@ -8,12 +9,15 @@ local function rect(frame)
 end
 
 function Layout.capture(desktop)
-    local snapshot = { displays = {}, windows = {} }
+    local snapshot = { displays = {}, windows = {}, workspaces = {} }
     for _, display in ipairs(desktop.displays) do
         snapshot.displays[display.id] = { workspace = display.space.name,
             previous = display.previous and display.previous.name, active = display == desktop.active }
     end
     for name, space in pairs(desktop.spaces) do
+        if space.bsp then
+            snapshot.workspaces[name] = { mode = space.mode, tree = space.bsp:capture() }
+        end
         for rank, item in ipairs(space.recent) do
             snapshot.windows[tostring(item.id)] = {
                 pid = item.pid, bundle = item.bundle, workspace = name, rank = rank,
@@ -35,6 +39,10 @@ end
 -- Seed Desktop:update's normal hotplug path. Missing displays release their
 -- workspaces, and a newly attached display gets the first unclaimed name.
 function Layout.restoreDisplays(snapshot, desktop)
+    for name, record in pairs(snapshot.workspaces or {}) do
+        local space = desktop.spaces[name]
+        if space then space.mode, space.bsp = record.mode, Bsp.restore(record.tree) end
+    end
     for id, record in pairs(snapshot.displays or {}) do
         local space = desktop.spaces[record.workspace]
         if space and not desktop:displayFor(space) then
@@ -66,6 +74,7 @@ function Layout.restoreWindow(snapshot, desktop, item)
         return #list + 1, false
     end
     item.workspace, item.floating = space, record.floating
+    if space.bsp and not item.floating then space.bsp:add(item, space:latest(false), true) end
     item.floatFrame, item.floatArea = record.floatFrame, record.floatArea
     local rank = position(space.recent, "rank")
     table.insert(space.recent, rank, item)

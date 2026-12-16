@@ -1,4 +1,5 @@
 local Desktop = require("wm.desktop")
+local Bsp = require("wm.bsp")
 local Layout = require("wm.layout")
 local Placement = require("wm.placement")
 local rules = require("wm.rules")
@@ -119,7 +120,22 @@ local function settleFocus(request)
     request.check = hs.timer.doAfter(0.1, function() check(false) end)
 end
 
+local resizeMode, resizing
+local function finishResize(cancel)
+    if not resizing then return end
+    resizeMode:exit()
+    hs.alert.closeSpecific(resizing.alert, 0)
+    if cancel then
+        for node, ratio in pairs(resizing.original) do node.ratio = ratio end
+        resizing.column.width = resizing.width
+    end
+    resizing = nil
+end
+
 local function render(selecting)
+    if resizing and (resizing.item ~= current().recent[1] or resizing.item.column ~= resizing.column) then
+        finishResize()
+    end
     local raised = Placement.apply(desktop, windows)
     if checkpoint then checkpoint:start() end
     if debugging then
@@ -129,7 +145,7 @@ local function render(selecting)
     end
     local labels = {}
     for i, display in ipairs(desktop.displays) do
-        labels[i] = { name = display.name, workspace = display.space.name, mode = "scrolling" }
+        labels[i] = { name = display.name, workspace = display.space.name, mode = display.space.mode }
     end
     indicator:update(labels)
     local target = current().recent[1]
@@ -330,7 +346,8 @@ function M.status()
     for name, space in pairs(desktop.spaces) do
         if #space.recent > 0 or desktop:displayFor(space) then
             local tile = space:latest(false)
-            local summary = { tile = tile and tile.id, recent = {}, columns = {}, floats = {} }
+            local summary = { mode = space.mode, bsp = space.bsp and space.bsp:capture(),
+                tile = tile and tile.id, recent = {}, columns = {}, floats = {} }
             for _, item in ipairs(space.recent) do
                 table.insert(summary.recent, item.id)
                 if item.floating then table.insert(summary.floats, item.id) end
@@ -385,9 +402,25 @@ local function finder()
     end
 end
 
+local function resizeColumn(column, delta)
+    column.width = math.min(0.9, math.max(0.3, column.width + delta))
+end
+
+local function startResize(space, item)
+    if not item or not item.column or item.zoom then return end
+    local hint = space.mode == "bsp" and "H J K L expand / Shift shrink" or "H narrower / L wider"
+    resizing = { item = item, column = item.column, width = item.column.width, original = {},
+        alert = hs.alert.show("Resize: " .. hint .. "   Return: accept   Esc: cancel",
+            { atScreenEdge = 2, textSize = 14 }, "indefinite") }
+    resizeMode:enter()
+end
+
 local function bindKeys()
     local function bind(mods, key, action)
-        local hotkey = hs.hotkey.bind(mods, key, function() action(current(), current().recent[1]) end)
+        local hotkey = hs.hotkey.bind(mods, key, function()
+            finishResize()
+            action(current(), current().recent[1])
+        end)
         if hotkey then table.insert(keys, hotkey) else log.w("Cannot bind " .. key) end
     end
     local alt, shift, ctrl = { "alt" }, { "alt", "shift" }, { "alt", "ctrl" }
@@ -395,6 +428,15 @@ local function bindKeys()
         bind(alt, name:lower(), function() switch(desktop.spaces[name]) end)
         bind(shift, name:lower(), function() switch(desktop.spaces[name], true) end)
     end
+    bind(ctrl, "1", function(space) space:setMode("bsp"); render() end)
+    bind(ctrl, "2", function(space) space:setMode("scrolling"); render() end)
+    bind(alt, "\\", function(space, item)
+        if space.mode == "bsp" and item then Bsp.rotate(item); render() end
+    end)
+    resizeMode = hs.hotkey.modal.new()
+    resizeMode:bind({}, "return", function() finishResize() end)
+    resizeMode:bind({}, "escape", function() finishResize(true); render() end)
+    bind(ctrl, "r", startResize)
     bind(alt, "tab", function() switch(desktop.active.previous) end)
     for key, step in pairs({ ["["] = -1, ["]"] = 1 }) do
         bind(alt, key, function() switch(desktop:adjacent(step).space) end)
@@ -408,20 +450,32 @@ local function bindKeys()
     for key, vector in pairs({ h = {-1, 0}, j = {0, 1}, k = {0, -1}, l = {1, 0} }) do
         local dx, dy = table.unpack(vector)
         bind(alt, key, function(space, item)
-            local nextItem = item and space:neighbor(item, dx, dy)
+            local nextItem = item and space:neighbor(item, dx, dy, desktop.active.area)
             if nextItem then selectItem(nextItem) end
         end)
         bind(shift, key, function(space, item)
-            if item then space:move(item, dx, dy); render() end
+            if item then space:move(item, dx, dy, desktop.active.area); render() end
         end)
-        if dx ~= 0 then
-            bind(ctrl, key, function(space, item)
-                if item then space:join(item, dx); render() end
-            end)
+        bind(ctrl, key, function(space, item)
+            if item then space:join(item, dx, dy, desktop.active.area); render() end
+        end)
+        for _, shrink in ipairs({ false, true }) do
+            local function adjust()
+                if not resizing then return end
+                if current().mode == "bsp" then
+                    Bsp.resize(resizing.item, dx, dy, shrink and -0.05 or 0.05, resizing.original)
+                elseif dx ~= 0 then
+                    resizeColumn(resizing.column, dx * 0.05)
+                end
+                render()
+            end
+            resizeMode:bind(shrink and { "shift" } or {}, key, adjust, nil, adjust)
         end
     end
     bind(ctrl, "e", function(space, item)
-        if item and item.column and #item.column > 1 then space:move(item, 1, 0); render() end
+        if space.mode == "scrolling" and item and item.column and #item.column > 1 then
+            space:move(item, 1, 0); render()
+        end
     end)
     bind(alt, "e", finder)
     bind(shift, "d", function() hs.alert.show(hs.inspect(M.inspect()), 5) end)
@@ -439,10 +493,9 @@ local function bindKeys()
         if item then item.zoom = not item.zoom; render() end
     end)
     for key, delta in pairs({ ["="] = 0.05, ["-"] = -0.05 }) do
-        bind(shift, key, function(_, item)
-            local column = item and item.column
-            if not column then return end
-            column.width = math.min(0.9, math.max(0.3, column.width + delta))
+        bind(shift, key, function(space, item)
+            if space.mode ~= "scrolling" or not item or not item.column then return end
+            resizeColumn(item.column, delta)
             render()
         end)
     end
@@ -575,6 +628,8 @@ end
 
 function M.stop()
     if not desktop then return end
+    finishResize()
+    if resizeMode then resizeMode:delete(); resizeMode = nil end
     if checkpoint then
         checkpoint:stop()
         checkpoint = nil

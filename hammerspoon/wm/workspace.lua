@@ -1,10 +1,16 @@
 -- A workspace has a focus order and a strip of columns. The first tile in
 -- focus order anchors the strip, even when several floats are above it.
+local Bsp = require("wm.bsp")
 local Workspace = {}
 Workspace.__index = Workspace
 
 function Workspace.new(name)
-    return setmetatable({ name = name, recent = {}, columns = {} }, Workspace)
+    return setmetatable({ name = name, mode = "scrolling", recent = {}, columns = {} }, Workspace)
+end
+
+function Workspace:setMode(mode)
+    if mode == "bsp" and not self.bsp then self.bsp = Bsp.new(self.columns) end
+    self.mode = mode
 end
 
 local function indexOf(list, value)
@@ -40,6 +46,7 @@ end
 
 function Workspace:remove(item)
     table.remove(self.recent, indexOf(self.recent, item))
+    if item.leaf then self.bsp:remove(item) end
     if item.column then untile(self, item) end
     item.workspace = nil
 end
@@ -52,6 +59,7 @@ function Workspace:add(item, foreground)
         local anchor = self:latest(false)
         local index = anchor and indexOf(self.columns, anchor.column) or 0
         insertColumn(self, index + 1, item, width)
+        if self.bsp then self.bsp:add(item, anchor) end
     end
     table.insert(self.recent, foreground and 1 or #self.recent + 1, item)
 end
@@ -62,7 +70,7 @@ function Workspace:toggleFloat(item)
     self:add(item, true)
 end
 
-function Workspace:neighbor(item, dx, dy)
+function Workspace:neighbor(item, dx, dy, area)
     if item.floating then
         if dy ~= 0 then return self:latest(false) end
         local floats = {}
@@ -73,15 +81,17 @@ function Workspace:neighbor(item, dx, dy)
         if #floats == 1 then return self:latest(false) end
         return floats[(indexOf(floats, item) - 1 + dx) % #floats + 1]
     end
+    if self.mode == "bsp" then return self.bsp:neighbor(item, dx, dy, area) end
     local row = indexOf(item.column, item)
     if dy ~= 0 then return item.column[row + dy] or self:latest(true) end
     local column = self.columns[indexOf(self.columns, item.column) + dx]
     if column then return column[math.min(row, #column)] end
 end
 
-function Workspace:move(item, dx, dy)
+function Workspace:move(item, dx, dy, area)
     local column = item.column
     if not column then return end
+    if self.mode == "bsp" then return self.bsp:move(item, dx, dy, area) end
     if dx == 0 then
         local row = indexOf(column, item)
         if column[row + dy] then column[row], column[row + dy] = column[row + dy], item end
@@ -96,8 +106,10 @@ function Workspace:move(item, dx, dy)
     end
 end
 
-function Workspace:join(item, dx)
+function Workspace:join(item, dx, dy, area)
     if not item.column then return end
+    if self.mode == "bsp" then return self.bsp:move(item, dx, dy, area, true) end
+    if dx == 0 then return end
     local column = self.columns[indexOf(self.columns, item.column) + dx]
     if not column then return end
     untile(self, item)
@@ -109,6 +121,7 @@ function Workspace:frames(area)
     local frames, anchor = {}, self:latest(false)
     if not anchor then return frames end
     if anchor.zoom then frames[anchor] = area; return frames end
+    if self.mode == "bsp" then return self.bsp:frames(area) end
     local gap, x = 5, 0
     local function width(column) return math.floor(area.w * column.width) end
     for _, column in ipairs(self.columns) do
