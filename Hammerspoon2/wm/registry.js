@@ -87,18 +87,26 @@ function create(windows, { track, drop, invalidate, titleChanged, refresh, log }
       }
       if (titles.has(win.id) && titleChanged(item)) changed = true
     }
-    for (const win of app.allWindows) {
-      if (!win.isStandard || !win.id) continue
+    function discover(win) {
+      if (!win?.isStandard || !win.id || seen.has(win.id)) return
       seen.add(win.id)
       let item = windows.get(win.id)
       if (item && item.pid !== pid) { drop(item, 'id-reused'); item = undefined; changed = true }
       if (!item) {
         item = track(win)
-        if (!item) { incomplete = true; continue }
+        if (!item) { incomplete = true; return }
         log('track', item)
         changed = true
       }
       observe(item, win)
+    }
+    for (const win of app.allWindows) discover(win)
+    // Safari web apps can expose a standard AX window that allWindows omits.
+    const expected = native?.filter(e => e.subrole === 'AXStandardWindow').length ?? 0
+    if (seen.size < expected) {
+      discover(app.mainWindow)
+      discover(app.focusedWindow)
+      if (seen.size < expected) incomplete = true
     }
     // Keep the workspace slot but don't place or focus a stale AX window.
     let deadline
@@ -123,7 +131,6 @@ function create(windows, { track, drop, invalidate, titleChanged, refresh, log }
       if (now >= expires) { drop(item, 'missing'); changed = true; continue }
       deadline = Math.min(deadline ?? expires, expires)
     }
-    if (native && native.filter(e => e.subrole === 'AXStandardWindow').length > seen.size) incomplete = true
     if (deadline != null || incomplete || (!seen.size && app.kind === 'standard')) retry(process, deadline)
     else {
       process.timer?.stop()
