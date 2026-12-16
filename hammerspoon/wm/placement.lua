@@ -37,6 +37,12 @@ local function inversions(rank)
     return repair, buried
 end
 
+local function centerColumn(space, anchor)
+    for i, column in ipairs(space.columns) do
+        if column == anchor.column then return i end
+    end
+end
+
 -- On shared edges macOS cannot clip previews, so nearer columns cover
 -- farther ones. Elsewhere only the float/tile boundary matters.
 local function stack(display, visible, folded, raised)
@@ -45,10 +51,7 @@ local function stack(display, visible, folded, raised)
     if not front or not (folded or front.floating) then display.refused = nil; return end
     local anchor = space:latest(false)
     if not anchor then display.refused = nil; return end
-    local center
-    for i, column in ipairs(space.columns) do
-        if column == anchor.column then center = i; break end
-    end
+    local center = centerColumn(space, anchor)
     local rank, layers = {}, {}
     for i, column in ipairs(space.columns) do
         local depth = folded and math.abs(i - center) or 0
@@ -251,6 +254,33 @@ function Placement.windowMoved(item)
     end
 end
 
+-- Place the focus and its underlying tile before exposing peripheral windows.
+local function prepareIncoming(batch, display, visible)
+    local space = display.space
+    local front, anchor = space.recent[1], space:latest(false)
+    local function add(item)
+        if visible[item] then prepare(batch, item, visible[item], display.area) end
+    end
+    if not front then return end
+    add(front)
+    if anchor and anchor ~= front then add(anchor) end
+    for _, item in ipairs(space.recent) do
+        if item.floating and item ~= front then add(item) end
+    end
+    if not anchor then return end
+    local center = centerColumn(space, anchor)
+    local function addColumn(index)
+        for _, item in ipairs(space.columns[index] or {}) do
+            if item ~= anchor then add(item) end
+        end
+    end
+    addColumn(center)
+    for distance = 1, math.max(center - 1, #space.columns - center) do
+        addColumn(center - distance)
+        addColumn(center + distance)
+    end
+end
+
 function Placement.apply(desktop, windows)
     -- Keep one pixel at an outside corner so macOS will accept the move.
     local corner
@@ -275,9 +305,9 @@ function Placement.apply(desktop, windows)
     -- AX has no atomic cross-app commit. Stage the destination underneath
     -- the outgoing windows, then remove those back to front to avoid flashes.
     local batch, outgoing = {}, {}
-    for item, frame in pairs(visible) do
-        local display = desktop:displayFor(item.workspace)
-        prepare(batch, item, frame, display.area)
+    if desktop.active then prepareIncoming(batch, desktop.active, visible) end
+    for _, display in ipairs(desktop.displays) do
+        if display ~= desktop.active then prepareIncoming(batch, display, visible) end
     end
     for _, item in pairs(windows) do
         if not visible[item] then prepare(outgoing, item, corner) end
