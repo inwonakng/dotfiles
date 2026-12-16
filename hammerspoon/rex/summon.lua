@@ -14,8 +14,7 @@ end
 
 -- A reload can leave both a tile and a summoned window on the same session.
 -- Only the native window we owned before the reload is eligible for recovery.
-function M.restoreTarget(win, saved)
-    local app = win:application()
+function M.restoreTarget(win, saved, app)
     if not app or app:bundleID() ~= appID or app:pid() ~= saved.pid or win:id() ~= saved.id then return end
     local target, title = saved.target, win:title() or ""
     if type(target) ~= "string" then return end

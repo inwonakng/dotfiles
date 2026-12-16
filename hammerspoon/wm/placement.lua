@@ -47,7 +47,7 @@ end
 -- farther ones. Only the focused float needs to stay above the tiles.
 local function stack(display, visible, folded, raised)
     local space = display.space
-    local front = space.recent[1]
+    local front = space:latest()
     if not front or not (folded or front.floating) then display.refused = nil; return end
     local anchor = space:latest(false)
     if not anchor then display.refused = nil; return end
@@ -253,7 +253,7 @@ end
 -- Place the focus and its underlying tile before exposing peripheral windows.
 local function prepareIncoming(batch, display, visible)
     local space = display.space
-    local front, anchor = space.recent[1], space:latest(false)
+    local front, anchor = space:latest(), space:latest(false)
     local function add(item)
         if visible[item] then prepare(batch, item, visible[item], display.area) end
     end
@@ -295,7 +295,7 @@ function Placement.apply(desktop, windows)
             visible[item] = frame
         end
         for _, item in ipairs(display.space.recent) do
-            if item.floating then visible[item] = floatFrame(item, display.area) end
+            if item.floating and not item.inactive then visible[item] = floatFrame(item, display.area) end
         end
     end
     -- AX has no atomic cross-app commit. Stage the destination underneath
@@ -306,7 +306,7 @@ function Placement.apply(desktop, windows)
         if display ~= desktop.active then prepareIncoming(batch, display, visible) end
     end
     for _, item in pairs(windows) do
-        if not visible[item] then prepare(outgoing, item, corner) end
+        if not item.inactive and not visible[item] then prepare(outgoing, item, corner) end
     end
     if #outgoing > 1 then
         local order = {}

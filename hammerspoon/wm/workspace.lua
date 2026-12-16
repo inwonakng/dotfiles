@@ -19,9 +19,19 @@ local function indexOf(list, value)
     end
 end
 
+-- Keep the complete order for restoration. Navigate and lay out only the
+-- live subset without detaching hidden or minimized windows from their slots.
+function Workspace:available(list)
+    local result = {}
+    for _, item in ipairs(list or self.recent) do
+        if not item.inactive then table.insert(result, item) end
+    end
+    return result
+end
+
 function Workspace:latest(floating)
     for _, item in ipairs(self.recent) do
-        if item.floating == floating then return item end
+        if not item.inactive and (floating == nil or item.floating == floating) then return item end
     end
 end
 
@@ -70,11 +80,20 @@ function Workspace:toggleFloat(item)
     self:add(item, true)
 end
 
+local function adjacent(self, column, dx)
+    local index = indexOf(self.columns, column) + dx
+    while self.columns[index] do
+        local candidate = self.columns[index]
+        if #self:available(candidate) > 0 then return candidate, index end
+        index = index + dx
+    end
+end
+
 function Workspace:neighbor(item, dx, dy, area)
     if item.floating then
         if dy ~= 0 then return self:latest(false) end
         local floats = {}
-        for _, candidate in ipairs(self.recent) do
+        for _, candidate in ipairs(self:available()) do
             if candidate.floating then table.insert(floats, candidate) end
         end
         table.sort(floats, function(a, b) return a.id < b.id end)
@@ -82,10 +101,13 @@ function Workspace:neighbor(item, dx, dy, area)
         return floats[(indexOf(floats, item) - 1 + dx) % #floats + 1]
     end
     if self.mode == "bsp" then return self.bsp:neighbor(item, dx, dy, area) end
-    local row = indexOf(item.column, item)
-    if dy ~= 0 then return item.column[row + dy] or self:latest(true) end
-    local column = self.columns[indexOf(self.columns, item.column) + dx]
-    if column then return column[math.min(row, #column)] end
+    local rows = self:available(item.column)
+    local row = indexOf(rows, item)
+    if dy ~= 0 then return rows[row + dy] or self:latest(true) end
+    local column = adjacent(self, item.column, dx)
+    if not column then return end
+    local others = self:available(column)
+    return others[math.min(row, #others)]
 end
 
 function Workspace:move(item, dx, dy, area)
@@ -93,15 +115,18 @@ function Workspace:move(item, dx, dy, area)
     if not column then return end
     if self.mode == "bsp" then return self.bsp:swap(item, dx, dy, area) end
     if dx == 0 then
-        local row = indexOf(column, item)
-        if column[row + dy] then column[row], column[row + dy] = column[row + dy], item end
+        local other = self:neighbor(item, dx, dy)
+        if not other or other.floating then return end
+        local row, target = indexOf(column, item), indexOf(column, other)
+        column[row], column[target] = other, item
     else
         local i = indexOf(self.columns, column)
         if #column > 1 then
             untile(self, item)
             insertColumn(self, dx < 0 and i or i + 1, item)
-        elseif self.columns[i + dx] then
-            self.columns[i], self.columns[i + dx] = self.columns[i + dx], column
+        else
+            local other, target = adjacent(self, column, dx)
+            if other then self.columns[i], self.columns[target] = other, column end
         end
     end
 end
@@ -110,7 +135,7 @@ function Workspace:join(item, dx, dy)
     if not item.column then return end
     if self.mode == "bsp" then return self.bsp:extract(item, dx, dy) end
     if dx == 0 then return end
-    local column = self.columns[indexOf(self.columns, item.column) + dx]
+    local column = adjacent(self, item.column, dx)
     if not column then return end
     untile(self, item)
     table.insert(column, item)
@@ -124,12 +149,18 @@ function Workspace:frames(area)
     if self.mode == "bsp" then return self.bsp:frames(area) end
     local gap, x = 5, 0
     local function width(column) return math.floor(area.w * column.width) end
+    local visible, before = {}, true
     for _, column in ipairs(self.columns) do
-        if column == anchor.column then break end
-        x = x - width(column) - gap
+        local rows = self:available(column)
+        if #rows > 0 then
+            rows.width = column.width
+            table.insert(visible, rows)
+            if column == anchor.column then before = false end
+            if before then x = x - width(column) - gap end
+        end
     end
     x = x + area.x + math.floor((area.w - width(anchor.column)) / 2)
-    for _, column in ipairs(self.columns) do
+    for _, column in ipairs(visible) do
         local w = width(column)
         if x + w > area.x and x < area.x + area.w then
             local step = (area.h + gap) / #column

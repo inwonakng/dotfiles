@@ -59,7 +59,8 @@ function Bsp:capture()
 end
 
 local function live(node)
-    return node.item or (node.first and (live(node.first) or live(node.second)))
+    if node.item then return not node.item.inactive end
+    return node.first and (live(node.first) or live(node.second))
 end
 
 local function replace(self, parent, old, new)
@@ -100,7 +101,10 @@ end
 function Bsp:frames(area)
     local frames = {}
     local function visit(node, frame)
-        if node.item then frames[node.item] = frame; return end
+        if node.item then
+            if not node.item.inactive then frames[node.item] = frame end
+            return
+        end
         if not node.first then return end
         if not live(node.first) then return visit(node.second, frame) end
         if not live(node.second) then return visit(node.first, frame) end

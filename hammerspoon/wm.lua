@@ -1,4 +1,5 @@
 local Desktop = require("wm.desktop")
+local Registry = require("wm.registry")
 local Bsp = require("wm.bsp")
 local Layout = require("wm.layout")
 local Placement = require("wm.placement")
@@ -11,7 +12,7 @@ local Picker = require("rift.picker")
 local log = hs.logger.new("wm", "info")
 local M = {}
 local desktop, windows, keys
-local filter, refresh, screenWatcher, indicator, picker
+local registry, refresh, screenWatcher, indicator, picker
 local resolving, guard
 local pending = {}
 local savedKey, layoutKey = "localWM.rexSummons", "localWM.layout"
@@ -33,7 +34,8 @@ end
 
 local function focused()
     local win = hs.window.focusedWindow()
-    return win and windows[win:id()]
+    local item = win and windows[win:id()]
+    if item and not item.inactive then return item end
 end
 
 local function current()
@@ -66,7 +68,7 @@ end
 local function observeFocus(observed)
     if not activation then return observed end
     local target = activation.target
-    if windows[target.id] ~= target or current().recent[1] ~= target or not activation.input:isEnabled()
+    if windows[target.id] ~= target or current():latest() ~= target or not activation.input:isEnabled()
         or (observed and observed.pid ~= target.pid and not activation.raised[observed]) then
         cancelActivation()
         return observed
@@ -101,7 +103,7 @@ local function settleFocus(request)
         observeFocus(observed)
         if activation ~= request then refresh:start(); return end
         -- One correction for a confirmed same-app fallback, even if it
-        -- arrives late. A filter notification never renews this budget.
+        -- arrives late. An AX notification never renews this budget.
         if not request.corrected and observed and observed ~= target and observed.pid == target.pid then
             request.corrected = true
             log.df("Restore focus %d after fallback to %d", target.id, observed.id)
@@ -133,13 +135,13 @@ local function finishResize(cancel)
 end
 
 local function render(selecting)
-    if resizing and (resizing.item ~= current().recent[1] or resizing.item.column ~= resizing.column) then
+    if resizing and (resizing.item ~= current():latest() or resizing.item.column ~= resizing.column) then
         finishResize()
     end
     local raised = Placement.apply(desktop, windows)
     if checkpoint then checkpoint:start() end
     if debugging then
-        local focus, tile = current().recent[1], current():latest(false)
+        local focus, tile = current():latest(), current():latest(false)
         log.i(string.format("%s:%s focus=%s tile=%s columns=%d", desktop.active.name, current().name,
             focus and focus.id or "-", tile and tile.id or "-", #current().columns))
     end
@@ -148,7 +150,7 @@ local function render(selecting)
         labels[i] = { name = display.name, workspace = display.space.name, mode = display.space.mode }
     end
     indicator:update(labels)
-    local target = current().recent[1]
+    local target = current():latest()
     if activation then
         for item in pairs(raised) do activation.raised[item] = true end
     elseif not selecting and next(raised) and target then
@@ -158,6 +160,7 @@ local function render(selecting)
 end
 
 local function selectItem(item)
+    if item and item.inactive then return end
     cancelActivation()
     if item then
         desktop:show(item.workspace)
@@ -186,14 +189,14 @@ end
 
 local function switch(space, follow)
     if not space then return end
-    local item = current().recent[1]
+    local item = current():latest()
     if follow and item and item.workspace ~= space then space:add(item, true) end
     desktop:show(space)
-    selectItem(space.recent[1])
+    selectItem(space:latest())
 end
 
-local function track(win, summoned)
-    local id, app = win:id(), win:application()
+local function track(win, summoned, owner)
+    local id, app = win:id(), owner or win:application()
     if not id or not app or not win:isStandard() then return end
     local bundle = app:bundleID()
     -- Rex creates a generic window before it has a title. Let resolve identify
@@ -206,7 +209,7 @@ local function track(win, summoned)
     local record = saved[tostring(id)]
     if not summoned and record then
         saved[tostring(id)] = nil
-        local target = Rex.restoreTarget(win, record)
+        local target = Rex.restoreTarget(win, record, app)
         if target then
             item.floating, item.summoned, item.popupSize = true, target, record.popupSize
             local space = desktop.spaces[record.workspace]
@@ -231,37 +234,24 @@ local function track(win, summoned)
     return item
 end
 
--- Coalesce filter callbacks. Read actual focus once, rather than replaying
--- intermediate AX focus notifications after a shortcut has already finished.
+local function removed(item)
+    Placement.invalidate(item)
+    if item.workspace then item.workspace:remove(item) end
+    if layout.windows then layout.windows[tostring(item.id)] = nil end
+    saved[tostring(item.id)] = nil
+end
+
+-- Read actual focus once, after merging pending AX and application changes.
 local function reconcile(force)
-    local present = {}
-    local changed = force or layoutChanged
+    local before = current():latest()
+    local changed = registry:sync(force) or force or layoutChanged
     layoutChanged = false
-    local before = current().recent[1]
-    for _, win in ipairs(filter:getWindows()) do
-        local id = win:id()
-        if id then
-            present[id] = true
-            if not windows[id] and track(win, false) then changed = true end
-            if windows[id] then windows[id].awaitingFilter = nil end
-        end
-    end
-    for id, item in pairs(windows) do
-        -- Rex can hand us the AX window before the filter sees its creation.
-        if not present[id] and not (item.awaitingFilter and item.window:isVisible()) then
-            if item.workspace then item.workspace:remove(item) end
-            windows[id] = nil
-            changed = true
-            if layout.windows then layout.windows[tostring(id)] = nil end
-            Placement.release(item)
-        end
-    end
     local item = observeFocus(focused())
-    if before and not windows[before.id] and current().recent[1] then
-        selectItem(current().recent[1])
+    if before and windows[before.id] ~= before and current():latest() then
+        selectItem(current():latest())
         return
     end
-    if item and item ~= current().recent[1] then
+    if item and item ~= current():latest() then
         changed = true
         -- A native app switch can reveal a parked window too.
         if not item.workspace then current():add(item, true) end
@@ -289,7 +279,7 @@ local function updateScreens(force)
     desktop:update(screens, hs.screen.mainScreen():getUUID())
     for _, item in pairs(windows) do Placement.invalidate(item) end
     if picker then picker:cancel("screen-changed") end
-    if filter then reconcile(true) end
+    if registry then reconcile(true) end
 end
 
 -- Titles can arrive after the AX window. Only apply changed properties so
@@ -338,7 +328,7 @@ end
 function M.status()
     local native = focused()
     local state = { active = current().name, focused = native and native.id, debug = debugging,
-        displays = {}, workspaces = {}, parked = {} }
+        displays = {}, workspaces = {}, parked = {}, inactive = {} }
     for i, display in ipairs(desktop.displays) do
         state.displays[i] = { name = display.name, workspace = display.space.name,
             previous = display.previous and display.previous.name, area = tostring(display.area) }
@@ -361,6 +351,7 @@ function M.status()
         end
     end
     for id, item in pairs(windows) do
+        if item.inactive then state.inactive[id] = item.inactive end
         if item.placement and not item.placement.target.w then table.insert(state.parked, id) end
     end
     table.sort(state.parked)
@@ -370,7 +361,7 @@ end
 local function pickerEntries(all, done)
     local entries = {}
     local function add(space)
-        for _, item in ipairs(space.recent) do
+        for _, item in ipairs(space:available()) do
             local size = item.window:size()
             table.insert(entries, { item = item, workspaceName = all and space.name or nil,
                 icon = item.bundle and hs.image.imageFromAppBundle(item.bundle),
@@ -389,10 +380,10 @@ local function pickerEntries(all, done)
 end
 
 local function finder()
-    local first = current().recent[1]
+    local first = current():latest()
     local hide = first and first.bundle == "com.apple.finder"
     for _, item in ipairs(current().recent) do
-        if (item.bundle == "com.apple.finder") ~= hide then return selectItem(item) end
+        if not item.inactive and (item.bundle == "com.apple.finder") ~= hide then return selectItem(item) end
     end
     if not hide then
         jobs.enqueue(function()
@@ -419,7 +410,7 @@ local function bindKeys()
     local function bind(mods, key, action)
         local hotkey = hs.hotkey.bind(mods, key, function()
             finishResize()
-            action(current(), current().recent[1])
+            action(current(), current():latest())
         end)
         if hotkey then table.insert(keys, hotkey) else log.w("Cannot bind " .. key) end
     end
@@ -506,14 +497,14 @@ local function park(item)
     if not space then return end
     local restore = focused() == item and space == current()
     space:remove(item)
-    if restore then selectItem(space.recent[1]) else render() end
+    if restore then selectItem(space:latest()) else render() end
 end
 
 local function summon(target, resolve, popupSize, uninterrupted, origin, space)
     if current() ~= space or focused() ~= origin then return end
     local floats = {}
     for id, item in pairs(windows) do
-        if item.floating then floats[id] = item.pid end
+        if item.floating and not item.inactive then floats[id] = item.pid end
     end
     local win, configure = resolve(target, jobs.run, jobs.sleep, uninterrupted, floats)
     local id = assert(win:id(), "Rex window closed")
@@ -525,7 +516,7 @@ local function summon(target, resolve, popupSize, uninterrupted, origin, space)
     if not uninterrupted() or current() ~= space then return end
     if not item and configure then
         item = assert(track(win, true), "Cannot register Rex window")
-        item.awaitingFilter = true
+        registry:request(item.pid)
     end
     assert(item and item.floating and item.pid == win:application():pid(), "Rex float unavailable")
     item.summoned, item.popupSize, item.zoom = target, popupSize, nil
@@ -569,7 +560,9 @@ function M.summon(target, resolve, popupSize, finished)
         resolving = false
         guard:stop()
         guard = nil
-        refresh:start()
+        for _, app in ipairs(hs.application.applicationsForBundleID("com.superlogical.rex")) do
+            registry:request(app:pid())
+        end
         if finished then
             if ok then finished(nil, result) else finished(result) end
         elseif not ok then
@@ -610,15 +603,14 @@ function M.start()
     end)
     picker:start()
     refresh = hs.timer.delayed.new(0.02, reconcile)
-    local wf = hs.window.filter
-    filter = wf.new(false):setDefaultFilter({ visible = true, fullscreen = false,
-        currentSpace = true, allowRoles = "AXStandardWindow" })
-    filter:subscribe({ wf.windowAllowed, wf.windowRejected, wf.windowFocused }, function() refresh:start() end)
-    filter:subscribe(wf.windowTitleChanged, titleChanged)
-    filter:subscribe(wf.windowMoved, function(win)
-        local item = windows[win:id()]
-        if item and Placement.windowMoved(item) and checkpoint then checkpoint:start() end
-    end)
+    registry = Registry.new(windows, {
+        track = track, removed = removed, invalidate = Placement.invalidate, title = titleChanged,
+        refresh = function() refresh:start() end,
+        moved = function(item)
+            if Placement.windowMoved(item) and checkpoint then checkpoint:start() end
+        end,
+    })
+    registry:start()
     screenWatcher = hs.screen.watcher.new(updateScreens):start()
     reconcile(true)
     -- A config reload can tear down Lua before the shutdown callback completes.
@@ -641,7 +633,7 @@ function M.stop()
     if guard then guard:stop() end
     jobs.stop()
     if screenWatcher then screenWatcher:stop() end
-    if filter then filter:delete() end
+    if registry then registry:stop(); registry = nil end
     if refresh then refresh:stop() end
     for _, key in ipairs(keys) do key:delete() end
     if picker then picker:stop() end
