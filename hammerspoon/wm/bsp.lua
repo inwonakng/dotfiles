@@ -86,19 +86,51 @@ end
 
 function Bsp:remove(item)
     local node = item.leaf
-    local parent = node.parent
-    if parent then
-        local sibling = parent.first == node and parent.second or parent.first
-        replace(self, parent.parent, parent, sibling)
-    else
-        self.root = nil
-    end
     item.leaf = nil
+    local parent = node.parent
+    if not parent then self.root = nil; return end
+    local sibling = parent.first == node and parent.second or parent.first
+    replace(self, parent.parent, parent, sibling)
+    return sibling
+end
+
+-- Consecutive splits on one axis form a row or column. An invisible
+-- sibling keeps its slot but doesn't create a group boundary.
+local function visibleParent(node)
+    while node.parent do
+        local parent = node.parent
+        local sibling = parent.first == node and parent.second or parent.first
+        if live(sibling) then return parent end
+        node = parent
+    end
+end
+
+local function group(node, axis)
+    local parent = visibleParent(node)
+    while parent and parent.axis == axis do
+        node, parent = parent, visibleParent(parent)
+    end
+    return node
+end
+
+-- Count a perpendicular group as one tile. With no axis, balance its
+-- contents too; a local edit should leave unrelated dividers alone.
+local function distribute(node, axis, shares)
+    if not node.first then return 1 end
+    if not live(node.first) then return distribute(node.second, axis, shares) end
+    if not live(node.second) then return distribute(node.first, axis, shares) end
+    if axis and node.axis ~= axis then return 1 end
+    local a, leftAxis = distribute(node.first, axis, shares)
+    local b, rightAxis = distribute(node.second, axis, shares)
+    if leftAxis ~= node.axis then a = 1 end
+    if rightAxis ~= node.axis then b = 1 end
+    shares[node] = a / (a + b)
+    return a + b, node.axis
 end
 
 -- Resolve a new split once, when the display and the tile's actual aspect
 -- ratio are known. Moving the workspace between screens won't rotate it.
-function Bsp:frames(area)
+function Bsp:frames(area, shares)
     local frames = {}
     local function visit(node, frame)
         if node.item then
@@ -114,7 +146,13 @@ function Bsp:frames(area)
         local second = { x = frame.x, y = frame.y, w = frame.w, h = frame.h }
         local gap = math.min(5, math.max(0, frame[size] - 2))
         local span = frame[size] - gap
-        first[size] = math.max(1, math.min(span - 1, math.floor(span * node.ratio)))
+        if shares and shares[node] and span >= 2 then
+            -- Include internal gaps in each group's share, then store the
+            -- ordinary divider ratio used by resize and saved layouts.
+            local pixels = math.floor((frame[size] + gap) * shares[node] + 0.5) - gap
+            node.ratio = math.max(1, math.min(span - 1, pixels)) / span
+        end
+        first[size] = math.max(1, math.min(span - 1, math.floor(span * node.ratio + 1e-9)))
         second[size] = math.max(1, span - first[size])
         second[pos] = frame[pos] + frame[size] - second[size]
         visit(node.first, first)
@@ -146,31 +184,79 @@ function Bsp:neighbor(item, dx, dy, area)
     return best
 end
 
-function Bsp:swap(item, dx, dy, area)
+function Bsp:balance(area)
+    if not self.root then return end
+    self:frames(area) -- Resolve automatic split axes before counting groups.
+    local shares = {}
+    distribute(self.root, nil, shares)
+    self:frames(area, shares)
+end
+
+local function relocate(self, item, target, axis, before, area)
+    local source = visibleParent(item.leaf)
+    local oldParent = item.leaf.parent
+    local remaining = self:remove(item)
+    if target == oldParent then target = remaining end
+    local parent = target.parent
+    local first, second = target, leaf(item)
+    if before then first, second = second, first end
+    local added = split(first, second, axis)
+    replace(self, parent, target, added)
+
+    local shares = {}
+    if live(remaining) then distribute(group(remaining, source.axis), source.axis, shares) end
+    distribute(group(added, axis), axis, shares)
+    self:frames(area, shares)
+end
+
+function Bsp:join(item, dx, dy, area)
     local other = self:neighbor(item, dx, dy, area)
     if not other then return end
-    item.leaf, other.leaf = other.leaf, item.leaf
-    item.leaf.item, other.leaf.item = item, other
+    local axis = dx ~= 0 and "y" or "x"
+    relocate(self, item, group(other.leaf, axis), axis, false, area)
 end
 
 -- An edge belongs to the nearest ancestor split facing that direction.
--- With no direction, return the immediate visible split for rotation.
 local function divider(item, dx, dy)
     local node = item.leaf
     while node and node.parent do
         local parent = node.parent
         local first = parent.first == node
         local sibling = first and parent.second or parent.first
-        if live(sibling) and (not dx or (parent.axis == (dx ~= 0 and "x" or "y")
-            and first == (dx + dy > 0))) then return parent end
+        if live(sibling) and parent.axis == (dx ~= 0 and "x" or "y")
+            and first == (dx + dy > 0) then return parent end
         node = parent
     end
+end
+
+function Bsp:move(item, dx, dy, area)
+    local other = self:neighbor(item, dx, dy, area)
+    local axis, cross = dx ~= 0 and "x" or "y", dx ~= 0 and "y" or "x"
+    local before = dx + dy < 0
+    local row = group(item.leaf, axis)
+    if other and row == group(other.leaf, axis) then
+        item.leaf, other.leaf = other.leaf, item.leaf
+        item.leaf.item, other.leaf.item = item, other
+        return
+    end
+    if other then
+        local boundary = divider(item, dx, dy)
+        if group(other.leaf, axis) ~= group(boundary, axis) then
+            -- Enter the adjacent stack next to the tile across this edge.
+            return relocate(self, item, other.leaf, cross, before, area)
+        end
+    end
+
+    -- Step out of the enclosing stack, but stay inside its parent layout.
+    local stack = group(row, cross)
+    if stack == row then return end
+    relocate(self, item, stack, axis, before, area)
 end
 
 -- Split the whole remaining layout, even when the tile already touches
 -- the requested edge. Keep a resized outer strip intact on repeated presses.
 function Bsp:extract(item, dx, dy)
-    if not divider(item) then return end
+    if not visibleParent(item.leaf) then return end
     local axis = dx ~= 0 and "x" or "y"
     local before = dx + dy < 0
     local edge = before and self.root.first or self.root.second
@@ -182,7 +268,7 @@ function Bsp:extract(item, dx, dy)
 end
 
 function Bsp.rotate(item)
-    local node = divider(item)
+    local node = item.leaf and visibleParent(item.leaf)
     if node then node.axis = node.axis == "x" and "y" or "x" end
 end
 

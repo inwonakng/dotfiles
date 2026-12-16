@@ -428,6 +428,9 @@ local function bindKeys()
     resizeMode:bind({}, "return", function() finishResize() end)
     resizeMode:bind({}, "escape", function() finishResize(true); render() end)
     bind(ctrl, "r", startResize)
+    bind(ctrl, "b", function(space)
+        if space.mode == "bsp" then space.bsp:balance(desktop.active.area); render() end
+    end)
     bind(alt, "tab", function() switch(desktop.active.previous) end)
     for key, step in pairs({ ["["] = -1, ["]"] = 1 }) do
         bind(alt, key, function() switch(desktop:adjacent(step).space) end)
@@ -448,7 +451,10 @@ local function bindKeys()
             if item then space:move(item, dx, dy, desktop.active.area); render() end
         end)
         bind(ctrl, key, function(space, item)
-            if item then space:join(item, dx, dy); render() end
+            if item then space:join(item, dx, dy, desktop.active.area); render() end
+        end)
+        bind({ "alt", "ctrl", "shift" }, key, function(space, item)
+            if space.mode == "bsp" and item and item.leaf then space.bsp:extract(item, dx, dy); render() end
         end)
         for _, shrink in ipairs({ false, true }) do
             local function adjust()

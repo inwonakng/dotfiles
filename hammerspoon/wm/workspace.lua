@@ -113,7 +113,7 @@ end
 function Workspace:move(item, dx, dy, area)
     local column = item.column
     if not column then return end
-    if self.mode == "bsp" then return self.bsp:swap(item, dx, dy, area) end
+    if self.mode == "bsp" then return self.bsp:move(item, dx, dy, area) end
     if dx == 0 then
         local other = self:neighbor(item, dx, dy)
         if not other or other.floating then return end
@@ -131,9 +131,9 @@ function Workspace:move(item, dx, dy, area)
     end
 end
 
-function Workspace:join(item, dx, dy)
+function Workspace:join(item, dx, dy, area)
     if not item.column then return end
-    if self.mode == "bsp" then return self.bsp:extract(item, dx, dy) end
+    if self.mode == "bsp" then return self.bsp:join(item, dx, dy, area) end
     if dx == 0 then return end
     local column = adjacent(self, item.column, dx)
     if not column then return end
