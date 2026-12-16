@@ -147,11 +147,11 @@ local function matches(item, target, actual)
     return equal(target, actual)
 end
 
-local function writeFrame(item, target, recovery)
+local function writeFrame(item, target, recovery, moveOnly)
     log.df("%s %d at %.1f,%.1f", recovery and "Correct" or target.w and "Place" or "Park",
         item.id, target.x, target.y)
-    if not target.w then
-        item.window:setTopLeft(target)
+    if not target.w or moveOnly then
+        item.window:setTopLeft({ x = target.x, y = target.y })
     elseif recovery and not item.summoned then
         item.window:setFrameWithWorkarounds(target, 0)
     else
@@ -192,26 +192,41 @@ local function verify(item, request)
     request.check = hs.timer.doAfter(0.1, function() check(false) end)
 end
 
-local function place(item, frame, area, recheck)
+-- Read AX geometry before the first visible move. A workspace switch usually
+-- only changes positions, so avoid sending size changes to those windows.
+local function prepare(batch, item, frame, area, recheck)
     local previous = item.placement
     if not recheck and previous and equal(previous.target, frame) then
         previous.area = area
         return
     end
-    Placement.invalidate(item)
-    local request = { target = frame, area = area }
-    item.placement = request
-    if not matches(item, frame, item.window:frame()) then
-        writeFrame(item, frame, false)
-    elseif not item.summoned or not area then
-        return
+    local actual = item.window:frame()
+    local write = not matches(item, frame, actual)
+    table.insert(batch, { item = item, frame = frame, area = area, write = write,
+        moveOnly = actual and actual.w == frame.w and actual.h == frame.h })
+end
+
+local function commit(batch)
+    for _, change in ipairs(batch) do
+        local item = change.item
+        Placement.invalidate(item)
+        item.placement = { target = change.frame, area = change.area }
+        if change.write then writeFrame(item, change.frame, false, change.moveOnly) end
     end
-    verify(item, request)
+    -- Start the settling period only after the whole batch has landed.
+    for _, change in ipairs(batch) do
+        if change.write or (change.item.summoned and change.area) then
+            verify(change.item, change.item.placement)
+        end
+    end
 end
 
 function Placement.verify(item)
     local request = item.placement
-    if request and request.area and not item.zoom then place(item, request.target, request.area, true) end
+    if not request or not request.area or item.zoom then return end
+    local batch = {}
+    prepare(batch, item, request.target, request.area, true)
+    commit(batch)
 end
 
 function Placement.windowMoved(item)
@@ -257,13 +272,25 @@ function Placement.apply(desktop, windows)
             if item.floating then visible[item] = floatFrame(item, display.area) end
         end
     end
-    for _, item in pairs(windows) do
-        if not visible[item] then place(item, corner) end
-    end
+    -- AX has no atomic cross-app commit. Stage the destination underneath
+    -- the outgoing windows, then remove those back to front to avoid flashes.
+    local batch, outgoing = {}, {}
     for item, frame in pairs(visible) do
         local display = desktop:displayFor(item.workspace)
-        place(item, frame, display.area)
+        prepare(batch, item, frame, display.area)
     end
+    for _, item in pairs(windows) do
+        if not visible[item] then prepare(outgoing, item, corner) end
+    end
+    if #outgoing > 1 then
+        local order = {}
+        for i, id in ipairs(hs.window._orderedwinids()) do order[id] = i end
+        table.sort(outgoing, function(a, b)
+            return (order[a.item.id] or math.huge) > (order[b.item.id] or math.huge)
+        end)
+    end
+    for _, change in ipairs(outgoing) do table.insert(batch, change) end
+    commit(batch)
     local raised = {}
     for _, display in ipairs(desktop.displays) do stack(display, visible, folded[display.space], raised) end
     return raised
