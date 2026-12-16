@@ -4,7 +4,7 @@ const appEvents = ['didLaunch', 'didActivate', 'didHide', 'didUnhide', 'didChang
 const retryDelays = [0.1, 0.2, 0.4]
 const missingGraceMs = 500
 
-function create(windows, { track, drop, invalidate, titleChanged, refresh, log }) {
+function create(windows, { track, drop, forgetMissing, invalidate, titleChanged, refresh, log }) {
   const processes = new Map(), dirty = new Set(), titles = new Set(), terminated = new Set()
   const ignored = new Set([...hs.window.allWindowsIgnore, 'org.pqrs.Karabiner-AXNotifier'])
   let full = false
@@ -156,6 +156,7 @@ function create(windows, { track, drop, invalidate, titleChanged, refresh, log }
     }
     for (const pid of terminated) {
       if (processes.has(pid)) forget(processes.get(pid))
+      forgetMissing(pid)
       dirty.delete(pid)
       for (const item of windows.values()) {
         if (item.pid === pid) { drop(item, 'terminated'); changed = true }

@@ -79,7 +79,7 @@ class Bsp {
 
   capture() {
     function visit(node) {
-      if (node?.item) return { id: node.item.id }
+      if (node?.item?.window) return { id: node.item.id }
       if (!node?.first) return
       const first = visit(node.first), second = visit(node.second)
       if (!first || !second) return first || second

@@ -32,22 +32,20 @@ function start(reload) {
 
   const saved = tiling ? JSON.parse(hs.userdefaults.get(key) || '{}') : {}
   const popups = JSON.parse(hs.userdefaults.get(popupKey) || '{}')
-  const windows = new Map()
+  const windows = new Map(), missing = new Map()
   const desktop = tiling ? new Desktop(saved) : new NormalDesktop(windows)
   const managed = tiling ? windows : desktop.popups
   const current = () => desktop.active.space
   function save() {
     if (tiling) hs.userdefaults.set(key, JSON.stringify(desktop.capture(windows)))
   }
-  function popupRecord(item) {
-    const { id, pid, summoned, popupSize } = item
-    return { id, pid, summoned, popupSize, parked: tiling ? !item.workspace : !item.display }
-  }
   // Carry popup ownership across a reload without modifying the saved tiled layout.
   function savePopups() {
     const records = {}
     for (const item of managed.values()) {
-      if (item.summoned) records[item.id] = popupRecord(item)
+      if (!item.summoned) continue
+      const { id, pid, summoned, popupSize } = item
+      records[id] = { id, pid, summoned, popupSize, parked: tiling ? !item.workspace : !item.display }
     }
     hs.userdefaults.set(popupKey, JSON.stringify(records))
   }
@@ -143,6 +141,21 @@ function start(reload) {
     const app = win.application, id = win.id, original = win.frame?.toJSON()
     if (!original || !app || !id || !win.isStandard || app.pid === hs.appinfo.pid) return
     if (resolving && !summoned && app.bundleID === rex.appID) return
+    const slot = missing.get(id)
+    if (slot) {
+      missing.delete(id)
+      if (!summoned && slot.pid === app.pid && slot.bundle === app.bundleID &&
+          (!slot.summoned || rex.restore(win, slot))) {
+        slot.window = win
+        windows.set(id, slot)
+        if (!tiling) {
+          desktop.popups.set(id, slot)
+          if (slot.display) slot.display = win.screen?.uuid || desktop.active.id
+        } else titleChanged(slot)
+        return slot
+      }
+      slot.workspace?.remove(slot)
+    }
     const rule = tiling ? matchRules(win) : {}, screen = win.screen
     const item = { id, pid: app.pid, bundle: app.bundleID, appName: app.name, original, originalScreen: screen?.uuid,
       window: win, rule, floating: summoned || rule.floating }
@@ -193,18 +206,29 @@ function start(reload) {
 
   function drop(item, reason) {
     log('drop', item, 'reason=' + reason)
-    // AX can lose a popup before wake recovery starts. Capture its parked state before removal.
-    if (reason === 'missing' && item.summoned) popups[item.id] = popupRecord(item)
-    else delete popups[item.id]
     placement.invalidate(item)
-    item.workspace?.remove(item)
     windows.delete(item.id)
     if (!tiling) desktop.popups.delete(item.id)
+    delete popups[item.id]
     if (saved.windows) delete saved.windows[item.id]
+    // AX can lose windows before wake recovery starts. Keep the inactive layout
+    // slot, but release the AX handle and stop polling it after the grace period.
+    if (reason === 'missing' && (tiling || item.summoned)) {
+      item.window = undefined
+      missing.set(item.id, item)
+    } else item.workspace?.remove(item)
+  }
+
+  function forgetMissing(pid) {
+    for (const item of missing.values()) {
+      if (item.pid !== pid) continue
+      item.workspace?.remove(item)
+      missing.delete(item.id)
+    }
   }
 
   const registry = require('./wm/registry').create(windows, {
-    track, drop, invalidate: placement.invalidate, titleChanged, refresh, log,
+    track, drop, forgetMissing, invalidate: placement.invalidate, titleChanged, refresh, log,
   })
   const spaceChanged = () => registry.request()
   let wakeTimers = []
@@ -360,10 +384,12 @@ function start(reload) {
   function status() {
     const workspaces = {}, inactive = {}, parked = []
     for (const s of Object.values(desktop.spaces || {})) {
-      if (!s.recent.length && !desktop.displayFor(s)) continue
+      const recent = s.recent.filter(i => i.window)
+      if (!recent.length && !desktop.displayFor(s)) continue
       workspaces[s.name] = { mode: s.mode, bsp: s.bsp?.capture(), tile: s.latest(false)?.id,
-        recent: s.recent.map(i => i.id), floats: s.recent.filter(i => i.floating).map(i => i.id),
-        columns: s.columns.map(c => ({ width: c.width, rows: c.map(i => i.id) })) }
+        recent: recent.map(i => i.id), floats: recent.filter(i => i.floating).map(i => i.id),
+        columns: s.columns.map(c => ({ width: c.width, rows: c.filter(i => i.window).map(i => i.id) }))
+          .filter(c => c.rows.length) }
     }
     for (const i of windows.values()) {
       if (i.inactive) inactive[i.id] = i.inactive

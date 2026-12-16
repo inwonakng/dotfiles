@@ -123,7 +123,7 @@ class Workspace {
       column[b] = item
     } else {
       const i = this.columns.indexOf(column)
-      if (column.length > 1) {
+      if (column.some(other => other !== item && other.window)) {
         this.untile(item)
         this.insertColumn(dx < 0 ? i : i + 1, item)
       } else {
