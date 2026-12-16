@@ -3,6 +3,8 @@ const { watch, unwatch } = require('./input')
 const labels = 'asfowertyipzxcvbnm'
 const directions = { h: [-1, 0], l: [1, 0], j: [0, 1], k: [0, -1] }
 const now = () => hs.timer.absoluteTime() / 1e9
+// A tap of h/j/k/l moves exactly tapStep px; holding past holdAfter s starts continuous scrolling.
+const tapStep = 30, tapTime = 0.1, holdAfter = 0.15
 const same = (a, b) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
 let releaseTap
 
@@ -63,12 +65,13 @@ async function setup(s) {
   const tap = hs.eventtap, held = new Map()
   const delay = Math.min(2, Math.max(0, tap.keyRepeatDelay()))
   const grace = Math.min(1, Math.max(0.25, 3 * tap.keyRepeatInterval()))
-  let areas, selected, timer, lastTime, lastG, pages, vx, vy, rx, ry
+  let areas, selected, timer, lastTime, lastG, pages, steps, vx, vy, rx, ry
   function halt() {
     timer?.stop()
     timer = lastG = undefined
     held.clear()
     pages = []
+    steps = []
     vx = vy = rx = ry = 0
   }
   s.onClose = halt
@@ -91,8 +94,9 @@ async function setup(s) {
     const time = now(), dt = time - lastTime
     lastTime = time
     let gx = 0, gy = 0
-    for (const [key, expires] of held) {
-      if (time >= expires) { held.delete(key); continue }
+    for (const [key, h] of held) {
+      if (time >= h.expires) { held.delete(key); continue }
+      if (time < h.since) continue
       gx += directions[key][0]
       gy += directions[key][1]
     }
@@ -104,12 +108,21 @@ async function setup(s) {
     ry += dy
     for (const page of pages) ry += stepPage(page, time, dt)
     pages = pages.filter(page => !page.done)
+    for (const step of steps) {
+      const t = Math.min(1, (time - step.started) / tapTime), delivered = tapStep * (1 - (1 - t) ** 3)
+      const [ux, uy] = directions[step.key]
+      rx += ux * (delivered - step.delivered)
+      ry += uy * (delivered - step.delivered)
+      step.delivered = delivered
+      step.done = t === 1
+    }
+    steps = steps.filter(step => !step.done)
     // Hammerspoon 2 takes lines, not pixels. Keep sub-line remainders between ticks.
     const line = 10, x = Math.round(rx / line), y = Math.round(ry / line)
     rx -= x * line
     ry -= y * line
     emit(x, y)
-    if (!pages.length && !gx && !gy && !vx && !vy) halt()
+    if (!pages.length && !steps.length && !held.size && !vx && !vy) halt()
   }
   function jump(bottom) {
     halt()
@@ -120,8 +133,12 @@ async function setup(s) {
   function hold(key, repeated) {
     lastG = undefined
     const time = now(), expires = time + grace + (repeated ? 0 : delay)
-    if (directions[key]) held.set(key, expires)
-    else if (repeated) {
+    if (directions[key]) {
+      const entry = held.get(key)
+      if (repeated && entry) entry.expires = expires
+      else held.set(key, { expires, since: time + (repeated ? 0 : holdAfter) })
+      if (!repeated) steps.push({ key, started: time, delivered: 0 })
+    } else if (repeated) {
       for (const page of pages) if (page.key === key && page.expires) page.expires = expires
     } else {
       const distance = areas[selected].frame.h * (key === 'd' ? 0.18 : -0.18)
