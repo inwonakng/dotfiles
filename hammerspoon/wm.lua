@@ -428,8 +428,8 @@ local function bindKeys()
         bind(alt, name:lower(), function() switch(desktop.spaces[name]) end)
         bind(shift, name:lower(), function() switch(desktop.spaces[name], true) end)
     end
-    bind(ctrl, "1", function(space) space:setMode("bsp"); render() end)
-    bind(ctrl, "2", function(space) space:setMode("scrolling"); render() end)
+    bind(ctrl, "1", function(space) space:setMode("scrolling"); render() end)
+    bind(ctrl, "2", function(space) space:setMode("bsp"); render() end)
     bind(alt, "\\", function(space, item)
         if space.mode == "bsp" and item then Bsp.rotate(item); render() end
     end)
