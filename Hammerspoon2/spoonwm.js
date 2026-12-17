@@ -1,5 +1,14 @@
 module.exports = {
   mode: "tiling", // "tiling" or "normal". Ctrl-W 3 toggles and remembers the choice.
+  // Override individual SpoonWM defaults here. false disables a shortcut.
+  keybindings: {
+    // leader: [["ctrl"], "space"],
+    // focusLeft: [["alt"], "left"], moveLeft: [["alt", "shift"], "left"],
+    // directions: { left: "h", down: "j", up: "k", right: "l" },
+    // workspaceMods: ["alt"], sendWorkspaceMods: ["alt", "shift"],
+    // picker: [["cmd"], "tab"], pickerAll: [["cmd", "ctrl"], "tab"],
+    // finder: false, menu: { resize: "r", reload: "R", help: "?" },
+  },
   layout: {
     default: "scrolling",
     gap: 5,
