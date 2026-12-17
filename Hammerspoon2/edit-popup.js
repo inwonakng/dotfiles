@@ -96,7 +96,7 @@ async function paste(s, edited) {
 
 async function launch(wm, s) {
   const nvim = [fs.homeDirectory() + '/.local/bin', '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
-    .map(dir => dir + '/nvim').find(path => fs.isFile(path))
+    .map(dir => fs.pathToAbsolute(dir + '/nvim')).find(path => path && fs.isFile(path))
   if (!nvim) throw new Error('Neovim was not found')
   const helpers = fs.pathToAbsolute(hs.appinfo.configDir) + '/'
   const { stdout } = await hs.task.runAsync('/usr/bin/mktemp', ['-d', fs.tempDirectory() + '/hs-edit-popup.XXXXXX'])
