@@ -329,8 +329,10 @@ function start(reload) {
       return await enqueue(async () => {
         if (current() !== space || focused() !== origin) return
         let interrupted = false
-        const guard = watch(presses, () => { interrupted = true }, true)
-        const uninterrupted = () => !interrupted && current() === space && guard.isEnabled()
+        // The edit popup already watches input so it can queue early keystrokes.
+        const guard = popup ? null : watch(presses, () => { interrupted = true }, true)
+        const uninterrupted = () => current() === space &&
+          (popup ? popup.uninterrupted() : !interrupted && guard.isEnabled())
         resolving = true
         try {
           const floats = new Map([...windows.values()].filter(i => i.floating && !i.inactive).map(i => [i.id, i.pid]))
@@ -362,6 +364,7 @@ function start(reload) {
             await configure(ensureFocus)
             if (item.placement?.area && item.workspace === space && item.summoned === target) placement.verify(item)
           }
+          if (popup && !uninterrupted()) return
           return win
         } finally {
           resolving = false

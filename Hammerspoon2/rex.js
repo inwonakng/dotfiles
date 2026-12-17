@@ -130,9 +130,13 @@ async function resolve(target, uninterrupted, floats, popup) {
 const showing = popup => popup.window && matches(popup.window.title, editor)
 async function openPopup(wm, popup) {
   const win = await wm.summon(editor, popup)
-  if (!win || !showing(popup) || hs.window.focusedWindow()?.id !== win.id) throw new Error('Rex popup interrupted')
+  const app = win?.application
+  if (!popup.uninterrupted() || app?.bundleID !== appID || hs.application.frontmost()?.pid !== app.pid ||
+      !showing(popup) || hs.window.focusedWindow()?.id !== popup.window.id || win.id !== popup.window.id ||
+      hs.fs.exists(popup.directory + '/result')) throw new Error('Rex popup interrupted')
   hs.task.runAsync(rex, ['wait', '-s', popup.id, popup.block]).then(
     () => { popup.exited = true }, error => { console.warn(String(error)); popup.exited = true })
+  return app
 }
 
 async function closePopup(wm, popup) {

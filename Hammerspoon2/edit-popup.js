@@ -22,13 +22,14 @@ function capture() {
   if (![location, length].every(n => Number.isInteger(n) && n >= 0) || location + length > original.length ||
       [location, location + length].some(n => /[\uDC00-\uDFFF]/.test(original.charAt(n)))) return
   // Safari exposes an unselectable newline in empty ProseMirror and Quill editors.
-  let empty = false
+  let emptyQuill = false, emptyProseMirror = false
   if (original === '\n' && !location && !length && e.role === 'AXTextArea' && app.bundleID === 'com.apple.Safari') {
     const classes = e.attributeValue('AXDOMClassList') ?? []
-    empty = classes.includes('ProseMirror') || (classes.includes('ql-editor') && classes.includes('ql-blank'))
+    emptyQuill = classes.includes('ql-editor') && classes.includes('ql-blank')
+    emptyProseMirror = classes.includes('ProseMirror')
   }
-  if (!empty && !length) { location = 0; length = original.length }
-  return { win, e, app, original, range: { location, length }, before: original.slice(0, location),
+  if (!emptyQuill && !emptyProseMirror && !length) { location = 0; length = original.length }
+  return { win, e, app, original, emptyQuill, range: { location, length }, before: original.slice(0, location),
     initial: original.slice(location, location + length), after: original.slice(location + length) }
 }
 
@@ -90,10 +91,13 @@ async function paste(s, edited) {
     s.count = pasteboard.changeCount
     eventtap.keyStroke(['cmd'], 'v', s.app)
   }
+  // Quill drops one final LF on paste. Safari reports two LFs per paragraph break.
+  const quillValue = s.emptyQuill ? edited.replace(/\n$/, '').replace(/\n/g, '\n\n') : expected
   const deadline = Date.now() + 1000
   do {
     await rex.sleep(0.05)
-    if (s.e.attributeValue('AXValue') === expected) return restoreClipboard(s)
+    const value = s.e.attributeValue('AXValue')
+    if (value === expected || value === quillValue) return restoreClipboard(s)
   } while (Date.now() < deadline)
   throw new Error('Paste could not be confirmed; it will not be retried.')
 }
@@ -106,13 +110,17 @@ async function launch(wm, s) {
   const { stdout } = await hs.task.runAsync('/usr/bin/mktemp', ['-d', fs.tempDirectory() + '/hs-edit-popup.XXXXXX'])
   const directory = stdout.trimEnd()
   if (!directory || !fs.isDirectory(directory)) throw new Error('Cannot create private editor directory')
-  if (!valid(s) || !focused(s)) { fs.rmdir(directory); return }
+  if (!s.uninterrupted() || !valid(s) || !focused(s)) { fs.rmdir(directory); return }
   if (!fs.write(directory + '/buffer.txt', s.initial)) throw new Error('Cannot write editor buffer')
   s.buffer = directory + '/buffer.txt'
-  const popup = { directory, command: ['/bin/bash', helpers + 'edit-popup.sh', nvim, helpers + 'edit-popup-nvim.lua', directory] }
+  const popup = { directory, uninterrupted: s.uninterrupted,
+    command: ['/bin/bash', helpers + 'edit-popup.sh', nvim, helpers + 'edit-popup-nvim.lua', directory] }
   let result, refocus
   try {
-    await rex.openPopup(wm, popup)
+    try {
+      const app = await rex.openPopup(wm, popup)
+      for (const event of s.keys) event.post(app)
+    } finally { s.keys = undefined }
     while (!result) {
       result = fs.read(directory + '/result')
       if (!rex.showing(popup) || !hs.window.forID(popup.window.id) || (!result && popup.exited)) result = 'cancel\n'
@@ -134,18 +142,44 @@ async function launch(wm, s) {
   fs.rmdir(directory)
 }
 
+// Capture from Ctrl-O itself, including the time before Rex starts opening.
+function bufferKey(s, event, type) {
+  if (type === 'keyUp') {
+    if (!s.held.delete(event.keyCode)) return false
+  } else if (type === 'keyDown' && !event.flags.some(f => f === 'cmd' || f === 'alt')) {
+    s.held.add(event.keyCode)
+  } else {
+    // Leave clicks and app/workspace shortcuts to macOS.
+    s.keys = undefined
+    return false
+  }
+  const front = hs.window.focusedWindow()
+  const allowed = front?.id === s.win.id || front?.application?.bundleID === rex.appID
+  const copy = allowed && s.uninterrupted() && event.duplicate()
+  if (!copy) { s.keys = undefined; return false }
+  s.keys.push(copy)
+  return true
+}
+
 function start(wm) {
   let swallowed = false
-  const tap = watch(['keyDown', 'keyUp'], (event, type) => {
-    if (event.keyCode !== hs.keycodes.map.o) return false
-    if (type === 'keyUp') { const held = swallowed; swallowed = false; return held }
-    if (swallowed) return true
+  const tap = watch([...presses, 'keyUp'], (event, type) => {
+    const key = type === 'keyDown' || type === 'keyUp'
+    if (key && swallowed && event.keyCode === hs.keycodes.map.o) {
+      if (type === 'keyUp') swallowed = false
+      return true
+    }
+    if (active?.keys) return bufferKey(active, event, type)
+    if (type !== 'keyDown' || event.keyCode !== hs.keycodes.map.o) return false
     const flags = event.flags
     if (active || !flags.includes('ctrl') || flags.some(f => ['cmd', 'alt', 'shift', 'fn'].includes(f))) return false
     let s
     try { s = capture() } catch (error) { console.warn(String(error)) }
     if (!s) return false
     active = s
+    s.keys = []
+    s.held = new Set()
+    s.uninterrupted = () => active === s && !!s.keys && tap.isEnabled() && !eventtap.isSecureInputEnabled()
     swallowed = true
     hs.timer.doAfter(0, () => launch(wm, s).then(() => { active = undefined }, error => fail(s, String(error))))
     return true
