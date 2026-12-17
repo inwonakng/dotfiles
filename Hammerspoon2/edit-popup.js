@@ -21,8 +21,12 @@ function capture() {
   // JS indices and AX ranges both count UTF-16 units. Reject partial surrogate pairs.
   if (![location, length].every(n => Number.isInteger(n) && n >= 0) || location + length > original.length ||
       [location, location + length].some(n => /[\uDC00-\uDFFF]/.test(original.charAt(n)))) return
-  const empty = original === '\n' && !location && !length && e.role === 'AXTextArea' &&
-    app.bundleID === 'com.apple.Safari' && e.attributeValue('AXDOMClassList')?.includes('ProseMirror')
+  // Safari exposes an unselectable newline in empty ProseMirror and Quill editors.
+  let empty = false
+  if (original === '\n' && !location && !length && e.role === 'AXTextArea' && app.bundleID === 'com.apple.Safari') {
+    const classes = e.attributeValue('AXDOMClassList') ?? []
+    empty = classes.includes('ProseMirror') || (classes.includes('ql-editor') && classes.includes('ql-blank'))
+  }
   if (!empty && !length) { location = 0; length = original.length }
   return { win, e, app, original, range: { location, length }, before: original.slice(0, location),
     initial: original.slice(location, location + length), after: original.slice(location + length) }
