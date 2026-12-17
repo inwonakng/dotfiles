@@ -98,8 +98,7 @@ async function launch(wm, s) {
   const nvim = [fs.homeDirectory() + '/.local/bin', '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
     .map(dir => dir + '/nvim').find(path => fs.isFile(path))
   if (!nvim) throw new Error('Neovim was not found')
-  // These are Neovim and bash helpers, shared with the original Lua configuration.
-  const helpers = fs.pathToAbsolute(hs.appinfo.configDir) + '/../hammerspoon/'
+  const helpers = fs.pathToAbsolute(hs.appinfo.configDir) + '/'
   const { stdout } = await hs.task.runAsync('/usr/bin/mktemp', ['-d', fs.tempDirectory() + '/hs-edit-popup.XXXXXX'])
   const directory = stdout.trimEnd()
   if (!directory || !fs.isDirectory(directory)) throw new Error('Cannot create private editor directory')

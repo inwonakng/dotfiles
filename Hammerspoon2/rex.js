@@ -81,9 +81,15 @@ async function resolve(target, uninterrupted, floats, popup) {
     remembered.set(target, win.id)
     return { win }
   }
+  if (!session && (target === 'scratch' || target === 'chat')) {
+    check()
+    const args = target === 'chat' ? ['--cwd', hs.fs.homeDirectory(), '--', 'irssi'] : []
+    await run('new', target, ...args)
+    session = (await sessions()).find(s => s.label === target)
+    if (!session) throw new Error(`Rex session did not start: ${target}`)
+  }
   const client = await waitFor(async () => (await json('client', 'ls', '--json')).clients
     .find(c => c.info?.kind === 'app' && c.principal.pid === app.pid)?.client_id, 'Rex Mac client unavailable')
-  const known = new Set((await sessions()).map(s => s.session_id))
   const windows = new Set(app.allWindows.map(w => w.id))
   check()
   await run('-C', client, 'do', 'client.window.new')
@@ -94,46 +100,29 @@ async function resolve(target, uninterrupted, floats, popup) {
   }, 'Rex did not open a new window')
 
   async function configure(ensureFocus) {
-    const starter = await waitFor(async () => {
-      const fresh = (await sessions()).filter(s => !known.has(s.session_id))
-      if (fresh.length > 1) throw new Error('Multiple Rex sessions opened at once')
-      if (fresh.length && matches(win.title, fresh[0].label)) return fresh[0].session_id
-    }, 'Cannot identify the starter session in the new Rex window')
-    const api = method => json('api', 'call', '-s', starter, method)
-    const initial = await api('session.view'), block = initial.windows[0]?.focused_block_id
-    if (!block) throw new Error('Missing starter shell')
-    if (!uninterrupted()) return
-    if (!session && target === 'scratch') {
-      await run('session', 'rename', starter, target)
-      session = { label: target, session_id: starter }
-    } else {
-      if (!session) {
-        const home = hs.fs.homeDirectory()
-        if (target === 'agents') {
-          let bin = home + '/.local/bin/pi-console'
-          if (hs.fs.exists(bin + '-dev')) bin += '-dev'
-          await hs.task.runAsync('/usr/bin/env', ['PI_CONSOLE_REX_CLIENT_STEP=1', bin, 'rex', 'overview', block], { timeout: 3 })
-        } else if (target === 'chat') await run('new', target, '--cwd', home, '--', 'irssi')
-        session = find(app, target, await sessions(), floats).session
-        if (!session) throw new Error(`Rex session did not start: ${target}`)
-      }
-      if (!await ensureFocus()) return
-      if (!matches(win.title, initial.label)) throw new Error('Rex starter session changed')
-      await run('-C', client, 'do', '-s', starter, '-b', block, 'session.select', 'session_id=' + session.session_id)
+    // New Rex windows can show an existing session. Never rename or destroy it.
+    if (!session && target === 'agents') {
+      const list = await sessions()
+      const source = await waitFor(() => list.find(s => matches(win.title, s.label)),
+        'Cannot identify the Rex window for Pi Console')
+      const view = await json('api', 'call', '-s', source.session_id, 'session.view')
+      const block = view.windows.find(w => w.window_id === view.active_window_id)?.focused_block_id
+      if (!block) throw new Error('Missing Rex block for Pi Console')
+      check()
+      let bin = hs.fs.homeDirectory() + '/.local/bin/pi-console'
+      if (hs.fs.exists(bin + '-dev')) bin += '-dev'
+      await hs.task.runAsync('/usr/bin/env', ['PI_CONSOLE_REX_CLIENT_STEP=1', bin, 'rex', 'overview', block], { timeout: 3 })
+      session = find(app, target, await sessions(), floats).session
+      if (!session) throw new Error('Rex session did not start: agents')
     }
-    await waitFor(() => matches(win.title, session.label), `Rex did not open ${session.label}`)
+    if (!matches(win.title, session.label)) {
+      if (!await ensureFocus()) return
+      check()
+      await run('-C', client, 'do', 'session.select', 'session_id=' + session.session_id)
+      await waitFor(() => matches(win.title, session.label), `Rex did not open ${session.label}`)
+    }
     remembered.set(target, win.id)
     if (popup) popup.window = win
-    // Clean up only the unchanged, idle starter shell this request created.
-    if (starter !== session.session_id && uninterrupted()) {
-      const { blocks } = await api('session.list_blocks')
-      const process = await json('block', 'call', '-s', starter, '-b', block, 'process')
-      if (initial.windows.length === 1 && blocks.length === 1 && blocks[0].block_id === block &&
-          ['bash', 'zsh'].includes(process.foreground?.name) && blocks[0].owner === client && blocks[0].label === 'shell' &&
-          (await api('session.view')).revision === initial.revision && uninterrupted()) {
-        await run('api', 'call', '-s', starter, 'session.destroy', '{"undoable":true}')
-      }
-    }
   }
   return { win, configure }
 }
