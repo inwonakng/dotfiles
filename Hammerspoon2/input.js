@@ -18,12 +18,4 @@ function unwatch(tap) {
   if (tap) eventtap.removeWatcher(tap)
 }
 
-function debounce(seconds, action) {
-  let timer
-  return () => {
-    timer?.stop()
-    timer = hs.timer.doAfter(seconds, action)
-  }
-}
-
-module.exports = { watch, unwatch, presses, debounce }
+module.exports = { watch, unwatch, presses }

@@ -128,8 +128,8 @@ async function resolve(target, uninterrupted, floats, popup) {
 }
 
 const showing = popup => popup.window && matches(popup.window.title, editor)
-async function openPopup(wm, popup) {
-  const win = await wm.summon(editor, popup)
+async function openPopup(spoonwm, popup) {
+  const win = await spoonwm.summon(editor, popup)
   const app = win?.application
   if (!popup.uninterrupted() || app?.bundleID !== appID || hs.application.frontmost()?.pid !== app.pid ||
       !showing(popup) || hs.window.focusedWindow()?.id !== popup.window.id || win.id !== popup.window.id ||
@@ -139,9 +139,9 @@ async function openPopup(wm, popup) {
   return app
 }
 
-async function closePopup(wm, popup) {
+async function closePopup(spoonwm, popup) {
   try {
-    if (showing(popup)) await wm.parkPopup(popup.window, () => showing(popup))
+    if (showing(popup)) await spoonwm.parkPopup(popup.window, () => showing(popup))
   } finally {
     if (popup.block) {
       try { await run('api', 'call', '-s', popup.id, 'block.close', JSON.stringify({ block_id: popup.block })) }
@@ -150,4 +150,5 @@ async function closePopup(wm, popup) {
   }
 }
 
-module.exports = { restore, resolve, appID, showing, openPopup, closePopup, sleep }
+const shortcuts = [['a', 'Agents', 'agents'], ['q', 'Scratch', 'scratch'], ['c', 'Chat', 'chat']]
+module.exports = { restore, resolve, appID, shortcuts, showing, openPopup, closePopup, sleep }

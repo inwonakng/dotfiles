@@ -29,6 +29,7 @@ claude/file-history
 /pi/agent/sessions
 /pi/agent/bin
 /node_modules
+/Hammerspoon2/Spoons/
 /pi/agent/history
 /plans
 /.pi

@@ -102,7 +102,7 @@ async function paste(s, edited) {
   throw new Error('Paste could not be confirmed; it will not be retried.')
 }
 
-async function launch(wm, s) {
+async function launch(spoonwm, s) {
   const nvim = [fs.homeDirectory() + '/.local/bin', '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin']
     .map(dir => fs.pathToAbsolute(dir + '/nvim')).find(path => path && fs.isFile(path))
   if (!nvim) throw new Error('Neovim was not found')
@@ -113,12 +113,12 @@ async function launch(wm, s) {
   if (!s.uninterrupted() || !valid(s) || !focused(s)) { fs.rmdir(directory); return }
   if (!fs.write(directory + '/buffer.txt', s.initial)) throw new Error('Cannot write editor buffer')
   s.buffer = directory + '/buffer.txt'
-  const popup = { directory, uninterrupted: s.uninterrupted,
+  const popup = { directory, size: { w: 710, h: 200 }, uninterrupted: s.uninterrupted,
     command: ['/bin/bash', helpers + 'edit-popup.sh', nvim, helpers + 'edit-popup-nvim.lua', directory] }
   let result, refocus
   try {
     try {
-      const app = await rex.openPopup(wm, popup)
+      const app = await rex.openPopup(spoonwm, popup)
       for (const event of s.keys) event.post(app)
     } finally { s.keys = undefined }
     while (!result) {
@@ -128,7 +128,7 @@ async function launch(wm, s) {
     }
     const win = hs.window.focusedWindow()
     refocus = !win || win.id === popup.window.id
-  } finally { await rex.closePopup(wm, popup) }
+  } finally { await rex.closePopup(spoonwm, popup) }
   if (result === 'apply\n') {
     const edited = fs.read(s.buffer)
     if (edited == null) throw new Error('Cannot read edited text')
@@ -161,7 +161,7 @@ function bufferKey(s, event, type) {
   return true
 }
 
-function start(wm) {
+function start(spoonwm) {
   let swallowed = false
   const tap = watch([...presses, 'keyUp'], (event, type) => {
     const key = type === 'keyDown' || type === 'keyUp'
@@ -181,7 +181,7 @@ function start(wm) {
     s.held = new Set()
     s.uninterrupted = () => active === s && !!s.keys && tap.isEnabled() && !eventtap.isSecureInputEnabled()
     swallowed = true
-    hs.timer.doAfter(0, () => launch(wm, s).then(() => { active = undefined }, error => fail(s, String(error))))
+    hs.timer.doAfter(0, () => launch(spoonwm, s).then(() => { active = undefined }, error => fail(s, String(error))))
     return true
   })
   return { stop() {
