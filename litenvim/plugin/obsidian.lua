@@ -8,8 +8,8 @@ if vim.tbl_isempty(workspaces) then
 	return
 end
 
-local function find_session_workspace()
-	local cwd = vim.uv.fs_realpath(vim.g.nvim_start_cwd or vim.uv.cwd())
+local function find_workspace(directory)
+	local cwd = vim.uv.fs_realpath(directory)
 	if not cwd then
 		return nil
 	end
@@ -24,8 +24,7 @@ local function find_session_workspace()
 	return nil
 end
 
--- detech which workspace we are in
-local session_workspace = find_session_workspace()
+local session_workspace = find_workspace(vim.g.nvim_start_cwd or vim.uv.cwd())
 
 vim.pack.add({ "https://github.com/obsidian-nvim/obsidian.nvim" })
 
@@ -206,7 +205,7 @@ end
 vim.api.nvim_create_user_command("ProjectNotesInit", function()
 	require("utils.project-notes").initialize(workspaces)
 end, { desc = "Initialize project notes in an Obsidian vault" })
-vim.keymap.set("n", "<leader>oN", "<cmd>ProjectNotesInit<cr>", { desc = "Initialize project notes" })
+vim.keymap.set("n", "<leader>nN", "<cmd>ProjectNotesInit<cr>", { desc = "Initialize project notes" })
 
 vim.api.nvim_create_user_command("ProjectDailies", function()
 	if not session_workspace then
@@ -220,7 +219,7 @@ vim.api.nvim_create_user_command("ProjectDailies", function()
 end, { desc = "Pick a project to open today's daily" })
 
 if session_workspace then
-	vim.keymap.set("n", "<leader>oD", "<cmd>ProjectDailies<cr>", {
+	vim.keymap.set("n", "<leader>np", "<cmd>ProjectDailies<cr>", {
 		desc = "Pick project daily",
 	})
 end
@@ -230,13 +229,13 @@ local function update_vault_mappings(buffer)
 	local workspace = path ~= "" and require("obsidian.api").find_workspace(path) or nil
 
 	if workspace and vim.bo[buffer].buftype == "" then
-		vim.keymap.set("n", "<leader>ot", function()
+		vim.keymap.set("n", "<leader>nt", function()
 			insert_regular_template(workspace)
 		end, { buffer = buffer, desc = "Insert template" })
 
 		vim.b[buffer].vault_template_mapping = true
 	elseif vim.b[buffer].vault_template_mapping then
-		vim.keymap.del("n", "<leader>ot", { buffer = buffer })
+		vim.keymap.del("n", "<leader>nt", { buffer = buffer })
 		vim.b[buffer].vault_template_mapping = nil
 	end
 end
@@ -248,39 +247,39 @@ vim.api.nvim_create_autocmd({ "BufEnter", "BufFilePost" }, {
 	end,
 })
 update_vault_mappings(vim.api.nvim_get_current_buf())
-vim.keymap.set("n", "<leader>od", function()
-	if not vim.g.project_mode then
-		return
-	end
-	local directory = vim.uv.fs_realpath(vim.fn.getcwd())
-	for _, workspace in ipairs(workspaces) do
-		local root = vim.uv.fs_realpath(workspace.path)
-		if directory and root and (directory == root or directory:sub(1, #root + 1) == root .. "/") then
+
+local function pick_daily_note()
+	vim.ui.select(workspaces, {
+		prompt = "Daily note vault",
+		format_item = function(workspace)
+			return workspace.name
+		end,
+	}, function(workspace)
+		if workspace then
 			open_daily_note(workspace)
-			return
 		end
-	end
-	if not require("utils.project-notes").open(workspaces) then
-		vim.notify("no project notes, first link an obsidian project note directory", vim.log.levels.WARN)
+	end)
+end
+
+vim.keymap.set("n", "<leader>nD", pick_daily_note, { desc = "Pick vault daily note" })
+vim.keymap.set("n", "<leader>nd", function()
+	local workspace = find_workspace(vim.fn.getcwd())
+	if workspace then
+		open_daily_note(workspace)
+	elseif not require("utils.project-notes").open(workspaces) then
+		pick_daily_note()
 	end
 end, { desc = "Open daily note" })
 if not session_workspace then
-	vim.keymap.set("n", "<leader>ol", function()
-		if not vim.g.project_mode then
+	vim.keymap.set("n", "<leader>nl", function()
+		if not vim.g.project_mode or find_workspace(vim.fn.getcwd()) then
 			return
-		end
-		local directory = vim.uv.fs_realpath(vim.fn.getcwd())
-		for _, workspace in ipairs(workspaces) do
-			local root = vim.uv.fs_realpath(workspace.path)
-			if directory and root and (directory == root or directory:sub(1, #root + 1) == root .. "/") then
-				return
-			end
 		end
 		if not require("utils.project-notes").open_logs(workspaces) then
 			vim.notify("no project notes, first link an obsidian project note directory", vim.log.levels.WARN)
 		end
 	end, { desc = "Open project logs" })
 end
-vim.keymap.set("n", "<leader>oo", "<cmd>Obsidian open<cr>", { desc = "Open in Obsidian" })
+vim.keymap.set("n", "<leader>no", "<cmd>Obsidian open<cr>", { desc = "Open in Obsidian" })
 vim.keymap.set("n", "<C-CR>", "<cmd>Obsidian follow_link vsp<cr>", { desc = "Follow link in vsplit" })
 vim.keymap.set("n", "<S-CR>", "<cmd>Obsidian follow_link hsplit<cr>", { desc = "Follow link in hsplit" })

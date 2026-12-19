@@ -81,9 +81,13 @@ async function resolve(target, uninterrupted, floats, popup) {
     remembered.set(target, win.id)
     return { win }
   }
-  if (!session && (target === 'scratch' || target === 'chat')) {
+  if (!session && ['scratch', 'chat', 'notes'].includes(target)) {
     check()
-    const args = target === 'chat' ? ['--cwd', hs.fs.homeDirectory(), '--', 'irssi'] : []
+    const args = []
+    if (target === 'chat') args.push('--cwd', hs.fs.homeDirectory(), '--', 'irssi')
+    if (target === 'notes') {
+      args.push('--cwd', hs.fs.homeDirectory(), '--env', 'NVIM_NO_PERSISTENCE=1', '--', 'nvim', '+ScratchNote')
+    }
     await run('new', target, ...args)
     session = (await sessions()).find(s => s.label === target)
     if (!session) throw new Error(`Rex session did not start: ${target}`)
@@ -150,5 +154,5 @@ async function closePopup(spoonwm, popup) {
   }
 }
 
-const shortcuts = [['a', 'Agents', 'agents'], ['q', 'Scratch', 'scratch'], ['c', 'Chat', 'chat']]
+const shortcuts = [['a', 'Agents', 'agents'], ['q', 'Scratch', 'scratch'], ['c', 'Chat', 'chat'], ['n', 'Notes', 'notes']]
 module.exports = { restore, resolve, appID, shortcuts, showing, openPopup, closePopup, sleep }
