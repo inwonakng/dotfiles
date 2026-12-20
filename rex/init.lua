@@ -95,9 +95,8 @@ leader("shift+p", "pane.paste")
 leader("shift+v", "edit_scrollback")
 
 -- Resize panes or move floats with hjkl/arrows until Escape, q or C-c.
-for key, mode in pairs{ r = "resize", m = "move" } do
+for _, mode in ipairs{ "resize", "move" } do
   rex.mode(mode, { exclusive = true })
-  leader(key, "client.mode.enter", { name = mode })
   for k, dir in pairs{ h = "left", j = "down", k = "up", l = "right" } do
     local args = { mode = mode, direction = dir }
     rex.bind(mode .. "/" .. k, "adjust_pane", args)
@@ -106,6 +105,12 @@ for key, mode in pairs{ r = "resize", m = "move" } do
   rex.bind(mode .. "/ctrl+c", "client.mode.exit")
   rex.bind(mode .. "/q", "client.mode.exit")
 end
+
+leader("r", "client.mode.enter", { name = "resize" })
+leader("m", "enter_float_move")
+rex.bind("move/c", "center_float", { axis = "both" })
+rex.bind("move/x", "center_float", { axis = "x" })
+rex.bind("move/y", "center_float", { axis = "y" })
 
 -- Transfer mode (leader T): b break pane, w move tab, p move pane.
 rex.mode("transfer", { exclusive = true })

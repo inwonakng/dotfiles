@@ -147,6 +147,47 @@ rex.action{
 -- Resize from the bottom right, shifting only when growth hits an edge.
 ---------------------------------------------------------------------------
 
+local function focused_layer(ctx)
+  local v = view(ctx.session_id)
+  local window = not ctx.block_id and current_window(v, ctx)
+  local _, layer = locate(v, by_id(ctx.block_id or (window and window.focused_block_id)))
+  return layer
+end
+
+local function apply_bounds(ctx, layer)
+  call("session.resize_layer", {
+    session_id = ctx.session_id, layer_id = layer.layer_id, bounds = layer.bounds,
+  })
+end
+
+rex.action{
+  name = "enter_float_move",
+  title = "Enter Move Mode for Floating Pane",
+  category = "Dotfiles",
+  run = function(ctx)
+    local layer = focused_layer(ctx)
+    if layer and layer.kind == "floating" then
+      rex.client.queue("client.mode.enter", { name = "move" })
+    end
+  end,
+}
+
+rex.action{
+  name = "center_float",
+  title = "Center Floating Pane",
+  category = "Dotfiles",
+  args = { axis = "string" },
+  run = function(ctx, args)
+    local layer = focused_layer(ctx)
+    if not layer or layer.kind ~= "floating" then return end
+    local axis, bounds = args.axis, layer.bounds
+    if axis ~= "x" and axis ~= "y" and axis ~= "both" then error("axis must be x, y or both", 0) end
+    if axis ~= "y" then bounds[1] = (1 - bounds[3]) / 2 end
+    if axis ~= "x" then bounds[2] = (1 - bounds[4]) / 2 end
+    apply_bounds(ctx, layer)
+  end,
+}
+
 local STEP = { left = -0.05, right = 0.05, up = -0.05, down = 0.05 }
 
 rex.action{
@@ -159,9 +200,7 @@ rex.action{
     local step = STEP[dir]
     if not step then error("direction must be left, right, up or down", 0) end
     if mode ~= "move" and mode ~= "resize" then error("mode must be move or resize", 0) end
-    local v = view(ctx.session_id)
-    local window = not ctx.block_id and current_window(v, ctx)
-    local _, layer = locate(v, by_id(ctx.block_id or (window and window.focused_block_id)))
+    local layer = focused_layer(ctx)
     if not layer then return end
     if layer.kind == "tiled" then
       if mode == "resize" then rex.client.queue("pane.resize", { direction = dir }) end
@@ -177,9 +216,7 @@ rex.action{
       bounds[size] = math.max(0.1, math.min(1, bounds[size] + step))
     end
     bounds[pos] = math.max(0, math.min(1 - bounds[size], bounds[pos]))
-    call("session.resize_layer", {
-      session_id = ctx.session_id, layer_id = layer.layer_id, bounds = bounds,
-    })
+    apply_bounds(ctx, layer)
   end,
 }
 
