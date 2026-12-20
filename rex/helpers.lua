@@ -143,6 +143,47 @@ rex.action{
 }
 
 ---------------------------------------------------------------------------
+-- Floating bounds are [x, y, width, height] as fractions of the tab.
+-- Resize from the bottom right, shifting only when growth hits an edge.
+---------------------------------------------------------------------------
+
+local STEP = { left = -0.05, right = 0.05, up = -0.05, down = 0.05 }
+
+rex.action{
+  name = "adjust_pane",
+  title = "Resize Pane or Move Float",
+  category = "Dotfiles",
+  args = { mode = "string", direction = "string" },
+  run = function(ctx, args)
+    local dir, mode = args.direction, args.mode
+    local step = STEP[dir]
+    if not step then error("direction must be left, right, up or down", 0) end
+    if mode ~= "move" and mode ~= "resize" then error("mode must be move or resize", 0) end
+    local v = view(ctx.session_id)
+    local window = not ctx.block_id and current_window(v, ctx)
+    local _, layer = locate(v, by_id(ctx.block_id or (window and window.focused_block_id)))
+    if not layer then return end
+    if layer.kind == "tiled" then
+      if mode == "resize" then rex.client.queue("pane.resize", { direction = dir }) end
+      return
+    end
+
+    local bounds = layer.bounds
+    local pos = (dir == "left" or dir == "right") and 1 or 2
+    local size = pos + 2
+    if mode == "move" then
+      bounds[pos] = bounds[pos] + step
+    else
+      bounds[size] = math.max(0.1, math.min(1, bounds[size] + step))
+    end
+    bounds[pos] = math.max(0, math.min(1 - bounds[size], bounds[pos]))
+    call("session.resize_layer", {
+      session_id = ctx.session_id, layer_id = layer.layer_id, bounds = bounds,
+    })
+  end,
+}
+
+---------------------------------------------------------------------------
 -- Swap with the previous/next pane in layout order (tmux swap-pane -U/-D).
 ---------------------------------------------------------------------------
 

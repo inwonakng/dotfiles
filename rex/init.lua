@@ -46,7 +46,7 @@ leader("shift+e", "pane.balance")
 
 -- Floating panes
 leader("f", "pane.float")
-leader("m", "pane.minimize_floating")
+leader("ctrl+m", "pane.minimize_floating")
 leader("shift+m", "pane.minimize_all_floating")
 
 -- Tabs (tmux windows)
@@ -94,17 +94,18 @@ leader("v", "pane.copy_mode.enter")
 leader("shift+p", "pane.paste")
 leader("shift+v", "edit_scrollback")
 
--- Resize mode (leader r): hjkl/arrows resize until Escape, q or C-c.
-rex.mode("resize", { exclusive = true })
-leader("r", "client.mode.enter", { name = "resize" })
-for _, k in ipairs{
-  { "h", "left" }, { "j", "down" }, { "k", "up" }, { "l", "right" },
-  { "left", "left" }, { "down", "down" }, { "up", "up" }, { "right", "right" },
-} do
-  rex.bind("resize/" .. k[1], "pane.resize", { direction = k[2] })
+-- Resize panes or move floats with hjkl/arrows until Escape, q or C-c.
+for key, mode in pairs{ r = "resize", m = "move" } do
+  rex.mode(mode, { exclusive = true })
+  leader(key, "client.mode.enter", { name = mode })
+  for k, dir in pairs{ h = "left", j = "down", k = "up", l = "right" } do
+    local args = { mode = mode, direction = dir }
+    rex.bind(mode .. "/" .. k, "adjust_pane", args)
+    rex.bind(mode .. "/" .. dir, "adjust_pane", args)
+  end
+  rex.bind(mode .. "/ctrl+c", "client.mode.exit")
+  rex.bind(mode .. "/q", "client.mode.exit")
 end
-rex.bind("resize/ctrl+c", "client.mode.exit")
-rex.bind("resize/q", "client.mode.exit")
 
 -- Transfer mode (leader T): b break pane, w move tab, p move pane.
 rex.mode("transfer", { exclusive = true })
