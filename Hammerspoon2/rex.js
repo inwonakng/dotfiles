@@ -1,7 +1,7 @@
 const { notice } = require('./overlay')
 const appID = 'com.superlogical.rex'
 const rex = '/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex'
-const remembered = new Map(), editor = 'hs-edit-popup'
+const remembered = new Map(), editor = 'hs-edit-popup', scratchNotes = 'hs-scratch-notes'
 const matches = (title, label) => title === label || title?.endsWith(' - ' + label)
 const sleep = seconds => new Promise(resolve => hs.timer.doAfter(seconds, resolve))
 const run = async (...args) => (await hs.task.runAsync(rex, args, { timeout: 3 })).stdout
@@ -81,11 +81,11 @@ async function resolve(target, uninterrupted, floats, popup) {
     remembered.set(target, win.id)
     return { win }
   }
-  if (!session && ['scratch', 'chat', 'notes'].includes(target)) {
+  if (!session && ['scratch', 'chat', scratchNotes].includes(target)) {
     check()
     const args = []
     if (target === 'chat') args.push('--cwd', hs.fs.homeDirectory(), '--', 'irssi')
-    if (target === 'notes') {
+    if (target === scratchNotes) {
       args.push('--cwd', hs.fs.homeDirectory(), '--env', 'NVIM_NO_PERSISTENCE=1', '--', 'nvim', '+ScratchNote')
     }
     await run('new', target, ...args)
@@ -154,5 +154,5 @@ async function closePopup(spoonwm, popup) {
   }
 }
 
-const shortcuts = [['a', 'Agents', 'agents'], ['q', 'Scratch', 'scratch'], ['c', 'Chat', 'chat'], ['n', 'Notes', 'notes']]
+const shortcuts = [['a', 'Agents', 'agents'], ['q', 'Scratch', 'scratch'], ['c', 'Chat', 'chat'], ['n', 'Notes', scratchNotes]]
 module.exports = { restore, resolve, appID, shortcuts, showing, openPopup, closePopup, sleep }
