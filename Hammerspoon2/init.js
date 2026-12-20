@@ -53,6 +53,7 @@ if (!hs.permissions.checkAccessibility()) {
   hs.permissions.requestAccessibility()
   notice('Grant Hammerspoon 2 Accessibility access, then reload the config.', 6)
 } else {
+  start('./rex-picker')
   startSpoonWM().catch(error => {
     console.error(`SpoonWM: ${error}\n${error.stack || ''}`)
     notice('SpoonWM failed to start. Check the Hammerspoon 2 console.', 5)

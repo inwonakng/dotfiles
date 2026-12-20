@@ -59,6 +59,18 @@ end
 leader(".", "client.tab.move.forward")
 leader(",", "client.tab.move.backward")
 leader("shift+r", "rename_tab")
+-- Keep Rex focused while Hammerspoon 2 handles picker input.
+rex.action{
+  name = "pick_target",
+  title = "Go to Session, Tab or Pane",
+  category = "Dotfiles",
+  run = function(ctx)
+    local url = "hammerspoon2://rex-picker?block=" .. (ctx.block_id or "")
+    local result = rex.exec({ "/usr/bin/open", "-g", url })
+    if not result or not result.ok then rex.client.queue("pane.go_to") end
+  end,
+}
+leader("w", "pick_target")
 leader("t", "client.sidebar.toggle") -- show/hide the vertical tab sidebar
 leader("/", "client.sidebar.filter.focus") -- focus the sidebar's tab filter
 -- cmd+[ / cmd+]: focus history across tabs and sessions (replaces Rex's

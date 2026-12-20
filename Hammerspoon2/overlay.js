@@ -32,4 +32,4 @@ function notice(message, seconds = 1.5) {
   hs.timer.doAfter(seconds, () => display.destroy())
 }
 
-module.exports = { canvas, text, box, notice }
+module.exports = { canvas, center, text, box, notice }
