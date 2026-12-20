@@ -57,6 +57,4 @@ if (!hs.permissions.checkAccessibility()) {
     console.error(`SpoonWM: ${error}\n${error.stack || ''}`)
     notice('SpoonWM failed to start. Check the Hammerspoon 2 console.', 5)
   })
-  start('./scroll')
-  start('./hints')
 }
