@@ -41,8 +41,12 @@ leader("shift+[", "swap_pane", { direction = "previous" })
 leader("shift+]", "swap_pane", { direction = "next" })
 leader("z", "pane.zoom")
 leader("x", "pane.close")
-leader("d", "pane.minimize_floating")
 leader("shift+e", "pane.balance")
+
+-- Floating panes
+leader("f", "pane.float")
+leader("m", "pane.minimize_floating")
+leader("shift+m", "pane.minimize_all_floating")
 
 -- Tabs (tmux windows)
 leader("n", "client.tab.new")
