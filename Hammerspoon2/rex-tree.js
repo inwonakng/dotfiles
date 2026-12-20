@@ -38,11 +38,13 @@ function tree(hosts, { query, expanded, expandAll, current, preferred }) {
   let wanted = preferred, best, score = -1
   function visit(node, depth, parent, path, host) {
     const { id, directory, status } = node
-    const label = directory && directory !== node.label ? `${node.label}  (${directory})` : node.label
+    // Reserve space for the folder icon without splitting the searchable label.
+    const folderAt = directory && directory !== node.label ? node.label.length + 1 : null
+    const label = folderAt ? `${node.label}    ${directory}` : node.label
     // Rex encodes an empty Lua table as {}, rather than [].
     const children = Object.values(node.children || {})
     const key = parent ? `${parent.key}/${id}` : host.label
-    const row = { key, label, kind: kinds[depth], depth, parent, host, status, children,
+    const row = { key, label, folderAt, kind: kinds[depth], depth, parent, host, status, children,
       branch: children.length > 0, offset: path.length, marks: new Set() }
     if (depth) row.target = { ...parent.target, [fields[depth]]: id }
     if (depth === 1) row.revision = node.revision

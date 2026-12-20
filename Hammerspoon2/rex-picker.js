@@ -11,6 +11,16 @@ const frames = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'
 const font = { textFont: 'Menlo-Regular', textSize: 14 }
 const search = HSImage.fromSymbol('magnifyingglass')
 
+function folderIcon() {
+  const frame = { x: 0, y: 0, w: 16, h: 16 }, icon = canvas(frame)
+  try {
+    icon.appendElements([{ type: 'image', image: HSImage.fromSymbol('folder'), frame },
+      { ...box(0, 0, 16, 16, muted, 0), compositeRule: 'sourceAtop' }])
+    return icon.imageFromCanvas()
+  } finally { icon.destroy() }
+}
+const folder = folderIcon()
+
 function closePrompt(row) {
   if (row.kind === 'tab') return `Close tab "${row.label}"?  ${row.children.map(p => p.label).join(', ')}`
   const tabs = row.children.length
@@ -55,6 +65,11 @@ function draw(s) {
     }
     const { label, marks } = row, width = w - x - 108
     line(label, x, y, width, row.target ? foreground : row.host.live ? blue : muted)
+    if (folder && row.folderAt) {
+      const offset = layer.minimumTextSize(font, label.slice(0, row.folderAt)).w
+      if (offset + 16 <= width) elements.push({ type: 'image', image: folder,
+        frame: { x: x + offset, y, w: 16, h: 16 } })
+    }
     // Canvas text has a single colour. Overdraw matched glyphs at their measured offsets.
     for (const pos of marks) {
       const offset = pos ? layer.minimumTextSize(font, label.slice(0, pos)).w : 0
@@ -63,7 +78,7 @@ function draw(s) {
   }
   if (!rows.length) line('No matches', 18, resultsY, w - 36)
   const row = rows[cursor]
-  let status = '↑↓: move   Tab: fold   ⇧Tab: all   Ctrl-U/D: ½ page'
+  let status = `↑↓: move   Tab: fold   Shift-Tab: ${s.canExpand ? 'expand' : 'collapse'} all   Ctrl-U/D: half page`
   let actions = 'Enter: select   Esc: quit'
   if (row && row.kind !== 'pane') actions = `Enter: select   Ctrl-X: close ${row.kind}   Esc: quit`
   if (s.confirm) {
@@ -103,6 +118,7 @@ function start() {
     // Don't renumber targets mid-chord or transfer confirmation to a changed layout.
     if (!s || s.digits) return
     Object.assign(s, tree(connections.hosts, s))
+    s.canExpand = s.rows.some(r => r.target && r.branch && !r.open)
     const row = s.rows[s.cursor]
     if (s.confirm && (row?.key !== s.confirm.key || row.host !== s.confirm.host || !row.host.live ||
         row.revision !== s.confirm.revision)) s.confirm = null
@@ -178,7 +194,7 @@ function start() {
     } else if (ctrl && (key === 'u' || key === 'd')) move(s, key === 'u' ? -1 : 1, true)
     else if (key === 'tab' && shift) {
       s.expanded.clear()
-      s.expandAll = s.rows.some(r => r.target && r.branch && !r.open)
+      s.expandAll = s.canExpand
       s.preferred = !s.expandAll && row?.kind === 'pane' ? row.parent.key : row?.key
       update()
     } else if (key === 'tab') {
