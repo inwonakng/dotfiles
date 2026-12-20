@@ -27,6 +27,7 @@ leader("ctrl+space", "pane.send_key", { key = "ctrl+space" })
 leader("shift+;", "client.palette.toggle") -- like tmux's ':' prompt
 
 -- Panes
+leader("b", "pane.go_to") -- open the block picker
 leader("[Backslash]", "pane.split", { direction = "right" })
 leader("-", "pane.split", { direction = "down" })
 for key, dir in pairs{ h = "left", j = "down", k = "up", l = "right" } do
@@ -58,7 +59,7 @@ end
 leader(".", "client.tab.move.forward")
 leader(",", "client.tab.move.backward")
 leader("shift+r", "rename_tab")
-leader("w", "client.sidebar.toggle") -- show/hide the vertical tab sidebar
+leader("t", "client.sidebar.toggle") -- show/hide the vertical tab sidebar
 leader("/", "client.sidebar.filter.focus") -- focus the sidebar's tab filter
 -- cmd+[ / cmd+]: focus history across tabs and sessions (replaces Rex's
 -- default pane.focus_previous/next, which cycle panes in layout order).
@@ -93,9 +94,9 @@ end
 rex.bind("resize/ctrl+c", "client.mode.exit")
 rex.bind("resize/q", "client.mode.exit")
 
--- Transfer mode (leader t): b break pane, w move tab, p move pane.
+-- Transfer mode (leader T): b break pane, w move tab, p move pane.
 rex.mode("transfer", { exclusive = true })
-leader("t", "client.mode.enter", { name = "transfer", once = true })
+leader("shift+t", "client.mode.enter", { name = "transfer", once = true })
 rex.bind("transfer/b", "break_pane_to_session")
 rex.bind("transfer/w", "move_tab_to_session")
 rex.bind("transfer/p", "move_pane_to_tab")
