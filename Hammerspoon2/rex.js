@@ -155,4 +155,4 @@ async function closePopup(spoonwm, popup) {
 }
 
 const shortcuts = [['a', 'Agents', 'agents'], ['q', 'Scratch', 'scratch'], ['c', 'Chat', 'chat'], ['n', 'Notes', scratchNotes]]
-module.exports = { restore, resolve, appID, rex, shortcuts, showing, openPopup, closePopup, sleep }
+module.exports = { restore, resolve, appID, shortcuts, showing, openPopup, closePopup, sleep }
