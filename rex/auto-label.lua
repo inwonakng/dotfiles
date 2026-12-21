@@ -11,7 +11,8 @@
 
 local DEFAULT_LABEL = "shell"
 local MAX_LABEL = 128
-local host = (os.getenv("HOSTNAME") or ""):match("^[^.]+")
+local is_mac = (os.getenv("OSTYPE") or ""):match("^darwin")
+local host = is_mac and "local" or (os.getenv("HOSTNAME") or ""):match("^[^.]+")
 local HOST_PREFIX = host and "[" .. host .. "] " or ""
 -- How long a layout change waits for the rest of its burst.
 local VIEW_SETTLE_SECS = 0.3

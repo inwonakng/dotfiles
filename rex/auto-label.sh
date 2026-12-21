@@ -32,7 +32,7 @@ start)
     rex ls >/dev/null 2>&1 && break
     sleep 1
   done
-  export HOSTNAME # Pass Bash's hostname to the Lua watcher.
+  export HOSTNAME OSTYPE
   # exec keeps this PID, so the pidfile names the watcher itself.
   exec "$rex" --autostart=false do "$dir/auto-label.lua" --all >"$state/auto-label.log" 2>&1
   ;;

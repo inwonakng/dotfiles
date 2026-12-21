@@ -9,7 +9,7 @@
 
 require("helpers") -- custom actions ported from ../tmux/scripts
 
--- Show the Rex server's hostname and tab in pane headers and Go to Anything.
+-- Show [local] on Mac or the short hostname on Linux, followed by the tab.
 -- Starts a watcher that keeps the names current; see auto-label.sh.
 do
   local dir = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/")
