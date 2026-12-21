@@ -9,7 +9,7 @@
 
 require("helpers") -- custom actions ported from ../tmux/scripts
 
--- Name panes "<tab>/<program>" so Go to Anything shows each pane's tab.
+-- Show the Rex server's hostname and tab in pane headers and Go to Anything.
 -- Starts a watcher that keeps the names current; see auto-label.sh.
 do
   local dir = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/")
@@ -66,7 +66,7 @@ end
 leader(".", "client.tab.move.forward")
 leader(",", "client.tab.move.backward")
 leader("shift+r", "rename_tab")
-leader("w", "pane.go_to") -- Go to Anything; panes show as "<tab>/<program>"
+leader("w", "pane.go_to") -- Go to Anything; panes show as "[host] <tab>/<program>"
 leader("t", "client.sidebar.toggle") -- show/hide the vertical tab sidebar
 leader("/", "client.sidebar.filter.focus") -- focus the sidebar's tab filter
 -- cmd+[ / cmd+]: focus history across tabs and sessions (replaces Rex's

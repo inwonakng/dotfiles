@@ -1,6 +1,5 @@
--- Names panes "<tab>/<program>", such as "pi-console/nvim", so the quick
--- switcher (Go to Anything) shows which tab each pane is in. Unnamed tabs
--- ("Window 89abcdef") use the pane's directory instead.
+-- Names panes "[host] <tab>/<program>", such as "[gpu01] pi-console/nvim".
+-- Unnamed tabs ("Window 89abcdef") use the pane's directory instead.
 --
 -- Run by auto-label.sh, which init.lua starts; see there to stop or reset.
 -- Only renames panes that still have Rex's default label ("shell") or the
@@ -12,6 +11,8 @@
 
 local DEFAULT_LABEL = "shell"
 local MAX_LABEL = 128
+local host = (os.getenv("HOSTNAME") or ""):match("^[^.]+")
+local HOST_PREFIX = host and "[" .. host .. "] " or ""
 -- How long a layout change waits for the rest of its burst.
 local VIEW_SETTLE_SECS = 0.3
 -- How long a program must stay in front before its pane is renamed, so
@@ -94,7 +95,8 @@ local function relabel_block(sid, view, block_id)
   if not proc then return false end
   local tab = view.tabs[b.window_id]
   if tab:match("^Window %x+$") then tab = basename(proc.cwd) or tab end
-  local label = (proc.program and tab .. "/" .. proc.program or tab):sub(1, MAX_LABEL)
+  local title = proc.program and tab .. "/" .. proc.program or tab
+  local label = (HOST_PREFIX .. title):sub(1, MAX_LABEL)
   if label ~= b.label then
     local res = call("session.set_block_label", {
       session_id = sid, block_id = block_id, label = label,
