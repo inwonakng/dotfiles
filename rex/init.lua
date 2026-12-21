@@ -69,8 +69,10 @@ leader("shift+r", "rename_tab")
 leader("w", "pane.go_to") -- Go to Anything; panes show as "[host] <tab>/<program>"
 leader("t", "client.sidebar.toggle") -- show/hide the vertical tab sidebar
 leader("/", "client.sidebar.filter.focus") -- focus the sidebar's tab filter
--- cmd+[ / cmd+]: focus history across tabs and sessions (replaces Rex's
--- default pane.focus_previous/next, which cycle panes in layout order).
+
+-- Remove the defaults so reaching either end of history doesn't cycle panes.
+rex.unbind("cmd+[", "pane.focus_previous")
+rex.unbind("cmd+]", "pane.focus_next")
 rex.bind("cmd+[", "client.navigate.back")
 rex.bind("cmd+]", "client.navigate.forward")
 
