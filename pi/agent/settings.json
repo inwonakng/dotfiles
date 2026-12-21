@@ -17,7 +17,7 @@
     "+web_fetch"
   ],
   "defaultProvider": "relay",
-  "defaultModel": "gpt-6.3-astra",
+  "defaultModel": "codex-gpt-6.3-astra",
   "defaultThinkingLevel": "high",
   "codemode": {
     "mode": "on",
