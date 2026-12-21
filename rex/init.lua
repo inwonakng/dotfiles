@@ -9,6 +9,13 @@
 
 require("helpers") -- custom actions ported from ../tmux/scripts
 
+-- Name panes "<tab>/<program>" so Go to Anything shows each pane's tab.
+-- Starts a watcher that keeps the names current; see auto-label.sh.
+do
+  local dir = debug.getinfo(1, "S").source:gsub("^@", ""):match("^(.*)/")
+  rex.exec.start({ "bash", dir .. "/auto-label.sh" }, { detach = true })
+end
+
 ---------------------------------------------------------------------------
 -- Ctrl-Space enters the one-shot leader mode.
 -- Exclusive: keys the mode doesn't bind do nothing instead of reaching the
