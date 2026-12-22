@@ -266,6 +266,7 @@ local function build_candidates(root_path, stdout)
 			label = account,
 			detail = expansion and ("alias → " .. expansion) or nil,
 			sort_text = "1" .. account,
+			account_path = ":" .. vim.fn.tolower(account),
 		})
 	end
 
@@ -433,6 +434,7 @@ local function account_range(ctx)
 
 	local component_offset = account:match("^.*():") or 0
 	return {
+		account_prefix = component_offset > 0 and (":" .. vim.fn.tolower(account)) or nil,
 		account = {
 			start = { line = ctx.pos.row, character = start_index - 1 },
 			["end"] = { line = ctx.pos.row, character = cursor_col },
@@ -511,6 +513,19 @@ function source:complete_tags(candidates, range, callback)
 	})
 end
 
+local function sort_text(candidate, prefix)
+	if not prefix or not candidate.account_path then
+		return candidate.sort_text
+	end
+	-- The leading colon anchors the typed path at a component boundary.
+	local start = candidate.account_path:find(prefix, 1, true)
+	if not start then
+		return "11" .. candidate.label
+	end
+	local _, depth = candidate.account_path:sub(1, start - 1):gsub(":", "")
+	return ("10%06d%s"):format(depth, candidate.label)
+end
+
 function source:complete(candidates, range, callback)
 	if range.tag or range.tag_value then
 		return self:complete_tags(candidates, range, callback)
@@ -525,7 +540,7 @@ function source:complete(candidates, range, callback)
 			full_labels[candidate.label] = true
 		end
 	end
-	local nested = range.component and range.component.start.character > range.account.start.character
+	local nested = range.account_prefix ~= nil
 	local completed_words = {}
 	if range.payee_completed_text then
 		for word in vim.fn.tolower(range.payee_completed_text):gmatch("%S+") do
@@ -541,7 +556,7 @@ function source:complete(candidates, range, callback)
 				label = candidate.label,
 				kind = kind,
 				detail = candidate.detail,
-				sortText = candidate.sort_text,
+				sortText = sort_text(candidate, range.account_prefix),
 				score_offset = candidate.component and nested and 3 or 0,
 				data = { hledger_component = candidate.component == true },
 				textEdit = {
@@ -553,9 +568,9 @@ function source:complete(candidates, range, callback)
 	end
 	callback({
 		items = items,
-		-- Blink's cache compares only the current keyword, not the previous words.
-		is_incomplete_forward = range.payee ~= nil,
-		is_incomplete_backward = range.payee ~= nil,
+		-- Recompute path ranking and payee filtering as the input changes.
+		is_incomplete_forward = nested or range.payee ~= nil,
+		is_incomplete_backward = nested or range.payee ~= nil,
 	})
 end
 
