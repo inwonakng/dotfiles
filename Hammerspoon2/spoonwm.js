@@ -41,7 +41,7 @@ module.exports = {
     { bundle: "com.apple.iCal", workspace: "C" },
     { bundle: "com.apple.Safari", workspace: "0" },
     { bundle: "org.mozilla.firefox", workspace: "2" },
-    { bundle: "com.mitchellh.ghostty", workspace: "1" },
+    { bundle: "com.superlogical.rex", workspace: "1" },
     { bundle: "com.apple.Notes", workspace: "N" },
     { bundle: "md.obsidian", workspace: "N" },
     { bundle: "net.sourceforge.skim-app.skim", workspace: "V" },
@@ -57,7 +57,7 @@ module.exports = {
     { bundle: "com.apple.systempreferences", floating: true },
     { bundle: "ch.protonvpn.mac", floating: true },
     { bundle: "com.cisco.secureclient.gui", floating: true },
-    { app: "Local Relay", floating: true },
+    { app: "Local Relay", workspace: "1", floating: true },
     // macOS privacy prompts ("... would like to record this screen", etc.)
     { bundle: "com.apple.accessibility.universalAccessAuthWarn", floating: true },
     { bundle: "com.apple.Safari", title: /^Bitwarden$/, floating: true },
