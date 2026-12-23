@@ -49,6 +49,7 @@ const requested = hs.userdefaults.get(reloadKey)
 if (requested) hs.userdefaults.clear(reloadKey)
 hs.ipc.start()
 const { notice } = require('./overlay')
+start('./dock')
 if (!hs.permissions.checkAccessibility()) {
   hs.permissions.requestAccessibility()
   notice('Grant Hammerspoon 2 Accessibility access, then reload the config.', 6)
