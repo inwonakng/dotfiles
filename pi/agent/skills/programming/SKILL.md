@@ -1,7 +1,7 @@
 ---
 name: programming
 description: >-
-  Use when writing, designing, refactoring, or reviewing code. Provides code-quality preferences for structure, types, dependencies, error handling, and behavioral tests.
+  You must use this when interacting with code. Provides code-quality preferences for structure, types, dependencies, error handling, and behavioral tests.
 ---
 
 # Programming
