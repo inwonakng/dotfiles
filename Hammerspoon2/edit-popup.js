@@ -21,15 +21,14 @@ function capture() {
   // JS indices and AX ranges both count UTF-16 units. Reject partial surrogate pairs.
   if (![location, length].every(n => Number.isInteger(n) && n >= 0) || location + length > original.length ||
       [location, location + length].some(n => /[\uDC00-\uDFFF]/.test(original.charAt(n)))) return
+  const classes = e.role === 'AXTextArea' && app.bundleID === 'com.apple.Safari'
+    ? e.attributeValue('AXDOMClassList') ?? [] : []
+  const quill = classes.includes('ql-editor')
   // Safari exposes an unselectable newline in empty ProseMirror and Quill editors.
-  let emptyQuill = false, emptyProseMirror = false
-  if (original === '\n' && !location && !length && e.role === 'AXTextArea' && app.bundleID === 'com.apple.Safari') {
-    const classes = e.attributeValue('AXDOMClassList') ?? []
-    emptyQuill = classes.includes('ql-editor') && classes.includes('ql-blank')
-    emptyProseMirror = classes.includes('ProseMirror')
-  }
-  if (!emptyQuill && !emptyProseMirror && !length) { location = 0; length = original.length }
-  return { win, e, app, original, emptyQuill, range: { location, length }, before: original.slice(0, location),
+  const placeholder = original === '\n' && !location && !length &&
+    ((quill && classes.includes('ql-blank')) || classes.includes('ProseMirror'))
+  if (!placeholder && !length) { location = 0; length = original.length }
+  return { win, e, app, original, quill, placeholder, range: { location, length }, before: original.slice(0, location),
     initial: original.slice(location, location + length), after: original.slice(location + length) }
 }
 
@@ -55,6 +54,11 @@ function fail(s, message) {
   const detail = message + (s.buffer ? `\nText retained at ${s.buffer}` : '')
   console.warn(detail)
   notice(detail, 6)
+}
+
+function textStats(value) {
+  if (typeof value !== 'string') return 'unavailable'
+  return `length=${value.length}, newlines=${value.match(/\n/g)?.length ?? 0}`
 }
 
 async function paste(s, edited) {
@@ -92,13 +96,18 @@ async function paste(s, edited) {
     eventtap.keyStroke(['cmd'], 'v', s.app)
   }
   // Quill drops one final LF on paste. Safari reports two LFs per paragraph break.
-  const quillValue = s.emptyQuill ? edited.replace(/\n$/, '').replace(/\n/g, '\n\n') : expected
+  const quillValue = s.quill
+    ? s.before + edited.replace(/\n$/, '').replace(/\n/g, '\n\n') + (s.placeholder ? '' : s.after)
+    : expected
   const deadline = Date.now() + 1000
+  let value
   do {
     await rex.sleep(0.05)
-    const value = s.e.attributeValue('AXValue')
-    if (value === expected || value === quillValue) return restoreClipboard(s)
+    value = s.e.attributeValue('AXValue')
+    if (value === expected || (value !== s.original && value === quillValue)) return restoreClipboard(s)
   } while (Date.now() < deadline)
+  const normalized = quillValue === expected ? '' : `, Quill (${textStats(quillValue)})`
+  console.warn(`Paste verification: expected (${textStats(expected)})${normalized}, actual (${textStats(value)})`)
   throw new Error('Paste could not be confirmed; it will not be retried.')
 }
 
