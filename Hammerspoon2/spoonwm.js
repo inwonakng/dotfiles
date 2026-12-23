@@ -55,6 +55,7 @@ module.exports = {
     { bundle: "com.apple.finder", floating: true },
     { bundle: "com.apple.ActivityMonitor", floating: true },
     { bundle: "com.apple.systempreferences", floating: true },
+    { bundle: "com.apple.Passwords", floating: true },
     { bundle: "ch.protonvpn.mac", floating: true },
     { bundle: "com.cisco.secureclient.gui", floating: true },
     { app: "Local Relay", workspace: "1", floating: true },
