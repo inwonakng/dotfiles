@@ -9,6 +9,10 @@ auto-title:
   provider-models:
     relay: [codex-gpt-5.6-luna, "claude-haiku"]
 
+auto-permission:
+  provider-models:
+    relay: [codex-gpt-6.2-sol, "claude-sonnet"]
+
 server:
   webui:
     enabled: true
