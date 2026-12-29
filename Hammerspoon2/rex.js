@@ -11,27 +11,17 @@ const sessions = async () => (await json('ls', '--json')).sessions || []
 function restore(win, record) {
   const target = record.summoned
   if (win.application?.bundleID !== appID || win.id !== record.id || win.pid !== record.pid) return false
-  if (!matches(win.title, target) && !(target === 'agents' && /(^| - )agents-.+/.test(win.title))) return false
+  if (!matches(win.title, target)) return false
   remembered.set(target, win.id)
   return true
 }
 
 // A tile identifies a session to attach to, never a window to move.
 function find(app, target, list, floats) {
-  let fallback, open, found
-  const windows = app.allWindows
-  for (const session of list) {
-    if (session.label !== target && !(target === 'agents' && /^agents-.+/.test(session.label))) continue
-    fallback ||= session
-    for (const win of windows) {
-      if (!win.isStandard || !matches(win.title, session.label)) continue
-      open ||= session
-      if (floats.get(win.id) !== app.pid) continue
-      if (remembered.get(target) === win.id) return { win, session }
-      found ||= { win, session }
-    }
-  }
-  return found || { session: open || fallback }
+  const session = list.find(s => s.label === target)
+  if (!session) return {}
+  const windows = app.allWindows.filter(w => w.isStandard && matches(w.title, target) && floats.get(w.id) === app.pid)
+  return { session, win: windows.find(w => w.id === remembered.get(target)) || windows[0] }
 }
 
 async function waitFor(check, message) {
@@ -77,7 +67,7 @@ async function resolve(target, uninterrupted, floats, popup) {
     session = await preparePopup(popup, session, check)
     if (win) popup.window = win
   }
-  if (win) {
+  if (win && target !== 'ubipi') {
     remembered.set(target, win.id)
     return { win }
   }
@@ -94,35 +84,32 @@ async function resolve(target, uninterrupted, floats, popup) {
   }
   const client = await waitFor(async () => (await json('client', 'ls', '--json')).clients
     .find(c => c.info?.kind === 'app' && c.principal.pid === app.pid)?.client_id, 'Rex Mac client unavailable')
-  const windows = new Set(app.allWindows.map(w => w.id))
-  check()
-  await run('-C', client, 'do', 'client.window.new')
-  win = await waitFor(() => {
-    const fresh = app.allWindows.filter(w => w.id && w.isStandard && !windows.has(w.id))
-    if (fresh.length > 1) throw new Error('Multiple Rex windows opened at once')
-    return fresh[0]
-  }, 'Rex did not open a new window')
+  if (!win) {
+    const windows = new Set(app.allWindows.map(w => w.id))
+    check()
+    await run('-C', client, 'do', 'client.window.new')
+    win = await waitFor(() => {
+      const fresh = app.allWindows.filter(w => w.id && w.isStandard && !windows.has(w.id))
+      if (fresh.length > 1) throw new Error('Multiple Rex windows opened at once')
+      return fresh[0]
+    }, 'Rex did not open a new window')
+  }
 
   async function configure(ensureFocus) {
-    // New Rex windows can show an existing session. Never rename or destroy it.
-    if (!session && target === 'agents') {
-      const list = await sessions()
-      const source = await waitFor(() => list.find(s => matches(win.title, s.label)),
-        'Cannot identify the Rex window for ubipi')
-      const view = await json('api', 'call', '-s', source.session_id, 'session.view')
-      const block = view.windows.find(w => w.window_id === view.active_window_id)?.focused_block_id
-      if (!block) throw new Error('Missing Rex block for ubipi')
+    // Even a reused ubipi float may be showing a thread instead of the overview.
+    if (target === 'ubipi' || !matches(win.title, target)) {
       check()
-      const bin = hs.fs.homeDirectory() + '/.local/bin/ubipi'
-      await hs.task.runAsync('/usr/bin/env', ['UBIPI_REX_CLIENT_STEP=1', bin, 'rex', 'overview', block], { timeout: 3 })
-      session = find(app, target, await sessions(), floats).session
-      if (!session) throw new Error('Rex session did not start: agents')
-    }
-    if (!matches(win.title, session.label)) {
+      let selection = { session_id: session?.session_id }
+      if (target === 'ubipi') {
+        const bin = hs.fs.homeDirectory() + '/.local/bin/ubipi'
+        const result = await hs.task.runAsync(bin, ['rex', 'ensure-overview'], { timeout: 3 })
+        selection = JSON.parse(result.stdout).select
+        if (!selection?.session_id || !selection.window_id) throw new Error('Missing Rex overview for ubipi')
+      }
       if (!await ensureFocus()) return
       check()
-      await run('-C', client, 'do', 'session.select', 'session_id=' + session.session_id)
-      await waitFor(() => matches(win.title, session.label), `Rex did not open ${session.label}`)
+      await run('-C', client, 'do', 'session.select', '--args', JSON.stringify(selection))
+      await waitFor(() => matches(win.title, target), `Rex did not open ${target}`)
     }
     remembered.set(target, win.id)
     if (popup) popup.window = win
@@ -153,5 +140,5 @@ async function closePopup(spoonwm, popup) {
   }
 }
 
-const shortcuts = [['a', 'Agents', 'agents'], ['q', 'Scratch', 'scratch'], ['c', 'Chat', 'chat'], ['n', 'Notes', scratchNotes]]
+const shortcuts = [['a', 'ubipi', 'ubipi'], ['q', 'Scratch', 'scratch'], ['c', 'Chat', 'chat'], ['n', 'Notes', scratchNotes]]
 module.exports = { restore, resolve, appID, shortcuts, showing, openPopup, closePopup, sleep }
