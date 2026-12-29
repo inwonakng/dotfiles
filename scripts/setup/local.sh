@@ -11,6 +11,7 @@ ln -snf ~/dotfiles/osx/.latexmkrc ~/.latexmkrc
 ln -snf ~/dotfiles/ipython ~/.ipython
 ln -snf ~/dotfiles/ghostty ~/.config/ghostty
 ln -snf ~/dotfiles/rex ~/.config/rex
+ln -snf ~/dotfiles/ubipi ~/.config/ubipi
 ln -snf ~/dotfiles/karabiner ~/.config/karabiner
 ln -snf ~/dotfiles/lazygit ~/.config/lazygit
 ln -snf ~/dotfiles/mc ~/.config/mc

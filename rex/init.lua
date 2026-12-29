@@ -136,11 +136,11 @@ for _, runner in ipairs({ "pixi", "uv" }) do
   })
 end
 
--- >>> pi-console >>>
--- Loads this machine's Pi Console, if installed. `pi-console rex setup` writes the file.
+-- >>> ubipi >>>
+-- Loads this machine's ubipi, if installed. `ubipi rex setup` writes the file.
 do
-	local entry = (os.getenv("HOME") or "") .. "/.local/state/pi-console/rex.lua"
+	local entry = (os.getenv("HOME") or "") .. "/.local/state/ubipi/rex.lua"
 	local file = io.open(entry)
 	if file then file:close(); dofile(entry) end
 end
--- <<< pi-console <<<
+-- <<< ubipi <<<

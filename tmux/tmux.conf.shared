@@ -12,7 +12,7 @@ set -g @plugin 'tmux-plugins/tmux-continuum'
 setenv -g PATH "$HOME/.config/tmux/scripts:$PATH"
 
 # Processes that tmux-resurrect should restore
-set -g @resurrect-processes 'pixi uv "~pi-console" sshr'
+set -g @resurrect-processes 'pixi uv "~ubipi" sshr'
 set -g @resurrect-hook-post-save-layout "bash '$HOME/dotfiles/tmux/scripts/filter-resurrect-save.sh'"
 
 # Enable mouse mode (tmux 2.1 and above)
@@ -159,7 +159,7 @@ set -as terminal-overrides ',*:Setulc=\E[58::2::%p1%{65536}%/%d::%p1%{256}%/%{25
 setw -g main-pane-height 40
 setw -g other-pane-height 40
 
-# Kitty graphics for both litenvim and pi-console, independent of pi-console setup.
+# Kitty graphics for both litenvim and ubipi, independent of ubipi setup.
 # nvim-extras reads this session option: ordinary clients need one passthrough
 # wrapper; tmux clients attached inside a popup need two.
 set -g allow-passthrough on

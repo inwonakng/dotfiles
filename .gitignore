@@ -40,10 +40,8 @@ claude/file-history
 /pi/agent/trust.json
 /pi/agent/relay.json
 /pi/agent/install
-/pi-console/config-dev.yaml
-/pi-console/hosts-dev.yaml
-/pi-console/hosts.yaml
+/ubipi/hosts.yaml
 /.todo
 /.notes
 /lazygit/state.yml.lock
-/pi/agent/pi-console/session-trust
+/pi/agent/ubipi/thread-trust

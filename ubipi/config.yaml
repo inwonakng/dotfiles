@@ -2,7 +2,7 @@ access-mode:
   read-paths: ["/"]
   write-paths: ["/tmp", "/var/folders/7c"]
 
-session-picker:
+thread-picker:
   archive-after-days: 7
 
 auto-title:

@@ -108,14 +108,13 @@ async function resolve(target, uninterrupted, floats, popup) {
     if (!session && target === 'agents') {
       const list = await sessions()
       const source = await waitFor(() => list.find(s => matches(win.title, s.label)),
-        'Cannot identify the Rex window for Pi Console')
+        'Cannot identify the Rex window for ubipi')
       const view = await json('api', 'call', '-s', source.session_id, 'session.view')
       const block = view.windows.find(w => w.window_id === view.active_window_id)?.focused_block_id
-      if (!block) throw new Error('Missing Rex block for Pi Console')
+      if (!block) throw new Error('Missing Rex block for ubipi')
       check()
-      let bin = hs.fs.homeDirectory() + '/.local/bin/pi-console'
-      if (hs.fs.exists(bin + '-dev')) bin += '-dev'
-      await hs.task.runAsync('/usr/bin/env', ['PI_CONSOLE_REX_CLIENT_STEP=1', bin, 'rex', 'overview', block], { timeout: 3 })
+      const bin = hs.fs.homeDirectory() + '/.local/bin/ubipi'
+      await hs.task.runAsync('/usr/bin/env', ['UBIPI_REX_CLIENT_STEP=1', bin, 'rex', 'overview', block], { timeout: 3 })
       session = find(app, target, await sessions(), floats).session
       if (!session) throw new Error('Rex session did not start: agents')
     }

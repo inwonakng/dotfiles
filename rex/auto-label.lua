@@ -1,4 +1,4 @@
--- Names panes "[host] <tab>/<program>", such as "[gpu01] pi-console/nvim".
+-- Names panes "[host] <tab>/<program>", such as "[gpu01] ubipi/nvim".
 -- Unnamed tabs ("Window 89abcdef") use the pane's directory instead.
 --
 -- Run by auto-label.sh, which init.lua starts; see there to stop or reset.
