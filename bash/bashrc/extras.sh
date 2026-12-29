@@ -256,7 +256,6 @@ alias oil-ssh="bash $HOME/.bash_utils/oil-ssh.sh"
 alias tmux-start="bash ~/dotfiles/tmux/scripts/start.sh"
 alias oc="opencode"
 alias bc="bob --chat-mode code"
-alias pc="ubipi"
 
 if [[ -f "/Applications/Tailscale.app/Contents/MacOS/Tailscale" ]]; then
     alias tailscale="/Applications/Tailscale.app/Contents/MacOS/Tailscale"
