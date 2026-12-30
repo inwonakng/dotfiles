@@ -71,10 +71,9 @@ async function resolve(target, uninterrupted, floats, popup) {
     remembered.set(target, win.id)
     return { win }
   }
-  if (!session && ['scratch', 'chat', scratchNotes].includes(target)) {
+  if (!session && ['scratch', scratchNotes].includes(target)) {
     check()
     const args = []
-    if (target === 'chat') args.push('--cwd', hs.fs.homeDirectory(), '--', 'irssi')
     if (target === scratchNotes) {
       args.push('--cwd', hs.fs.homeDirectory(), '--env', 'NVIM_NO_PERSISTENCE=1', '--', 'nvim', '+ScratchNote')
     }
@@ -139,5 +138,5 @@ async function closePopup(spoonwm, popup) {
   }
 }
 
-const shortcuts = [['a', 'ubipi', 'ubipi'], ['q', 'Scratch', 'scratch'], ['c', 'Chat', 'chat'], ['n', 'Notes', scratchNotes]]
+const shortcuts = [['a', 'ubipi', 'ubipi'], ['q', 'Scratch', 'scratch'], ['n', 'Notes', scratchNotes]]
 module.exports = { restore, resolve, appID, shortcuts, showing, openPopup, closePopup, sleep }
