@@ -8,29 +8,11 @@ const run = async (...args) => (await hs.task.runAsync(rex, args, { timeout: 3 }
 const json = async (...args) => JSON.parse(await run(...args))
 const sessions = async () => (await json('ls', '--json')).sessions || []
 
-// Rex keeps a window open when its session ends and shows another session in it.
-async function closeOnExit(win, target) {
-  await hs.task.runAsync(rex, ['wait', '1', '-s', target])
-  if (remembered.get(target) !== win.id) return
-  const view = await json('api', 'call', '-s', target, 'session.view').catch(() => null)
-  if (view?.windows?.length) return
-  remembered.delete(target)
-  win.close()
-  // Rex can keep the empty session, which the next summon would reopen without nvim.
-  if (view) await run('kill', target).catch(() => {})
-}
-
-function remember(target, win) {
-  const known = remembered.get(target) === win.id
-  remembered.set(target, win.id)
-  if (target === scratchNotes && !known) closeOnExit(win, target).catch(error => console.warn(String(error)))
-}
-
 function restore(win, record) {
   const target = record.summoned
   if (win.application?.bundleID !== appID || win.id !== record.id || win.pid !== record.pid) return false
   if (!matches(win.title, target)) return false
-  remember(target, win)
+  remembered.set(target, win.id)
   return true
 }
 
@@ -86,7 +68,7 @@ async function resolve(target, uninterrupted, floats, popup) {
     if (win) popup.window = win
   }
   if (win) {
-    remember(target, win)
+    remembered.set(target, win.id)
     return { win }
   }
   if (!session && ['scratch', scratchNotes].includes(target)) {
@@ -127,7 +109,7 @@ async function resolve(target, uninterrupted, floats, popup) {
       await run('-C', client, 'do', 'session.select', '--args', JSON.stringify(selection))
       await waitFor(() => matches(win.title, target), `Rex did not open ${target}`)
     }
-    remember(target, win)
+    remembered.set(target, win.id)
     if (popup) popup.window = win
   }
   return { win, configure }
