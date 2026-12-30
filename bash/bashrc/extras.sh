@@ -210,43 +210,6 @@ fi
 # if installed activate zoxide (for shell pwd history)
 if command -v "zoxide" >/dev/null 2>&1; then
     eval "$(zoxide init bash --cmd cd)"
-
-    # Keep standard behavior for 'cd' and 'cd -'. For other successful jumps,
-    # add the previous directory to the stack without changing directories again.
-    cd() {
-        local previous status should_stack=1
-        previous=$PWD
-
-        if (($# == 0)) || { (($# == 1)) && [[ $1 == "-" ]]; }; then
-            should_stack=0
-        fi
-
-        __zoxide_z "$@"
-        status=$?
-        ((status == 0)) || return "$status"
-
-        if ((should_stack)) && [[ $PWD != "$previous" ]]; then
-            builtin pushd -n -- "$previous" >/dev/null
-        fi
-    }
-
-    # Use zoxide's interactive selector, then push the selected directory.
-    cdi() {
-        local result
-        result="$(command zoxide query --interactive -- "$@")" || return
-        [[ $result == "$PWD" ]] || builtin pushd -- "$result" >/dev/null
-    }
-else
-    # Fall back to pushd when zoxide is unavailable.
-    cd() {
-        if (($# == 0)); then
-            builtin cd "$HOME"
-        elif (($# == 1)) && [[ $1 == "-" ]]; then
-            builtin cd "$OLDPWD"
-        else
-            builtin pushd -- "$1" >/dev/null
-        fi
-    }
 fi
 
 alias mail-search="bash $HOME/dotfiles/utils/search_mail.sh"
@@ -434,8 +397,3 @@ PS1+="$BROWN"'$(parse_conda_env)\n'
 PS1+="$WHITE"'\u'
 PS1+="$PINKORANGE"'@'"$HOST_COLOR"'\h'
 PS1+="$CYAN"' → '"$WHITE"
-
-# only add this hook if zoxide is installed.
-if command -v "zoxide" >/dev/null 2>&1; then
-    PS1+="\$(__zoxide_hook)"
-fi
