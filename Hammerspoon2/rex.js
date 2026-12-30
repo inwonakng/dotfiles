@@ -67,7 +67,7 @@ async function resolve(target, uninterrupted, floats, popup) {
     session = await preparePopup(popup, session, check)
     if (win) popup.window = win
   }
-  if (win && target !== 'ubipi') {
+  if (win) {
     remembered.set(target, win.id)
     return { win }
   }
@@ -96,7 +96,6 @@ async function resolve(target, uninterrupted, floats, popup) {
   }
 
   async function configure(ensureFocus) {
-    // Even a reused ubipi float may be showing a thread instead of the overview.
     if (target === 'ubipi' || !matches(win.title, target)) {
       check()
       let selection = { session_id: session?.session_id }
