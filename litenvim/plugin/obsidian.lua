@@ -209,28 +209,9 @@ vim.api.nvim_create_user_command("ProjectNotesInit", function()
 	end
 	require("utils.project-notes").initialize(workspaces)
 end, { desc = "Initialize project notes in an Obsidian vault" })
-
--- Linking a vault directory into itself would be recursive, so only offer
--- initialization while the working directory is outside every vault.
-local init_mapping = false
-local function update_init_mapping()
-	local wanted = find_workspace(vim.fn.getcwd()) == nil
-	if wanted == init_mapping then
-		return
-	end
-	if wanted then
-		vim.keymap.set("n", "<leader>nN", "<cmd>ProjectNotesInit<cr>", { desc = "Initialize project notes" })
-	else
-		vim.keymap.del("n", "<leader>nN")
-	end
-	init_mapping = wanted
+if not session_workspace then
+	vim.keymap.set("n", "<leader>nN", "<cmd>ProjectNotesInit<cr>", { desc = "Initialize project notes" })
 end
-
-vim.api.nvim_create_autocmd("DirChanged", {
-	group = vim.api.nvim_create_augroup("project_notes_init_mapping", { clear = true }),
-	callback = update_init_mapping,
-})
-update_init_mapping()
 
 vim.api.nvim_create_user_command("ProjectDailies", function()
 	if not session_workspace then
