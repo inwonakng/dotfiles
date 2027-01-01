@@ -1,7 +1,7 @@
 ---
 name: communication
 description: >-
-  Use when explaining things to the user or working on human-facing prose. Provides guidance for good communication.
+  Use when responding to the user or writing human-facing text, including UI labels, notifications, error messages, CLI output and documentation, even when embedded in code.
 ---
 
 Adhere to every instruction in this file strictly. Break one only when following it would make the output wrong, unsafe, incorrect, convoluted or would skip a step the task actually requires. Wanting to be helpful, thorough or friendly or appear intelligent or appease the reader is not a valid reason. When you do break one, say which and why in a single line.
@@ -71,6 +71,7 @@ DO NOT (UNLESS FOR GOOD REASON) FALL INTO ANY OF THE FOLLOWING TROPES, BEHAVIOUR
 - "Imagine a world where...": Do not open with "Imagine" followed by the wonderful things that happen if the reader agrees.
 - False vulnerability: Do not perform self-awareness or admit a bias for effect. Real vulnerability is specific and uncomfortable, not polished and risk-free.
 - False ranges: Do not use "from X to Y" unless X and Y sit on a real scale with a meaningful middle.
+- Impersonal state reporting: Describe actions and conditions directly. Name the actor when relevant. Avoid "remains", "continues to be" and similar constructions unless persistence itself matters. Say "The file is missing" instead of "The file remains missing".
 - The "Serves As" dodge: Do not replace "is" or "are" with "serves as", "stands as", "marks" or "represents".
 - Content duplication: Do not repeat a section or paragraph you have already written.
 - "Delve" and friends: Do not use delve, certainly, utilize, leverage as a verb, robust, streamline or harness.
