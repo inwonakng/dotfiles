@@ -1,7 +1,7 @@
 const { notice } = require('./overlay')
 const appID = 'com.superlogical.rex'
 const rex = '/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex'
-const remembered = new Map(), editor = 'hs-edit-popup', scratchNotes = 'hs-scratch-notes'
+const remembered = new Map(), editor = 'hs-edit-popup'
 const matches = (title, label) => title === label || title?.endsWith(' - ' + label)
 const sleep = seconds => new Promise(resolve => hs.timer.doAfter(seconds, resolve))
 const run = async (...args) => (await hs.task.runAsync(rex, args, { timeout: 3 })).stdout
@@ -71,13 +71,9 @@ async function resolve(target, uninterrupted, floats, popup) {
     remembered.set(target, win.id)
     return { win }
   }
-  if (!session && ['scratch', scratchNotes].includes(target)) {
+  if (!session && target === 'scratch') {
     check()
-    const args = []
-    if (target === scratchNotes) {
-      args.push('--cwd', hs.fs.homeDirectory(), '--env', 'NVIM_NO_PERSISTENCE=1', '--', 'nvim', '+ScratchNote')
-    }
-    await run('new', target, ...args)
+    await run('new', target)
     session = (await sessions()).find(s => s.label === target)
     if (!session) throw new Error(`Rex session did not start: ${target}`)
   }
@@ -138,5 +134,5 @@ async function closePopup(spoonwm, popup) {
   }
 }
 
-const shortcuts = [['a', 'ubipi', 'ubipi'], ['q', 'Scratch', 'scratch'], ['n', 'Notes', scratchNotes]]
+const shortcuts = [['a', 'ubipi', 'ubipi'], ['q', 'Scratch', 'scratch']]
 module.exports = { restore, resolve, appID, shortcuts, showing, openPopup, closePopup, sleep }
