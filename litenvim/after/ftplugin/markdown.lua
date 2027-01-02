@@ -10,17 +10,47 @@ local function reference_label(text)
 	return vim.trim(text:gsub("^%[", ""):gsub("%]$", ""):gsub("%s+", " ")):lower()
 end
 
-local function link_destination()
-	local parser = vim.treesitter.get_parser(0, "markdown")
-	local root = parser:parse(true)[1]:root()
+local function code_block(root)
 	-- Markdown code fences can themselves contain an injected Markdown parser.
 	local row, col = unpack(vim.api.nvim_win_get_cursor(0))
 	local outer = root:named_descendant_for_range(row - 1, col, row - 1, col)
 	while outer do
 		if outer:type() == "fenced_code_block" or outer:type() == "indented_code_block" then
-			return
+			return outer
 		end
 		outer = outer:parent()
+	end
+end
+
+local function select_code_block(inner)
+	local visual = vim.fn.mode() ~= "n"
+	if not visual and vim.v.operator ~= "y" and not (inner and vim.v.operator == "c") then
+		return "<Esc>"
+	end
+	local root = vim.treesitter.get_parser(0, "markdown"):parse()[1]:root()
+	local block = code_block(root)
+	if not block or block:type() ~= "fenced_code_block" then
+		return "<Esc>"
+	end
+	local closing = block:named_child(block:named_child_count() - 1)
+	if closing:type() ~= "fenced_code_block_delimiter" or closing:start() == block:start() then
+		return "<Esc>"
+	end
+	local first, last = block:start() + 1, closing:start() + 1
+	if inner then
+		first, last = first + 1, last - 1
+	end
+	if first > last then
+		return "<Esc>"
+	end
+	return (visual and "<Esc>" or "") .. ("<Cmd>keepjumps normal! %dGzvV%dGzv<CR>"):format(first, last)
+end
+
+local function link_destination()
+	local parser = vim.treesitter.get_parser(0, "markdown")
+	local root = parser:parse(true)[1]:root()
+	if code_block(root) then
+		return
 	end
 	local node = vim.treesitter.get_node({ ignore_injections = false })
 	while node do
@@ -138,6 +168,14 @@ vim.keymap.set("n", "<CR>", function()
 		end
 	end
 end, { buffer = true, silent = true, desc = "Follow Markdown link or toggle fold" })
+
+for key, desc in pairs({ ic = "Inside code block", ac = "Around code block" }) do
+	vim.keymap.set({ "o", "x" }, key, function()
+		return select_code_block(key == "ic")
+	end, { buffer = true, expr = true, desc = desc })
+	vim.b.undo_ftplugin = (vim.b.undo_ftplugin or "")
+		.. ("|silent! ounmap <buffer> %s|silent! xunmap <buffer> %s"):format(key, key)
+end
 
 -- Obsidian installs its own buffer-local Enter mapping on BufEnter in vaults.
 vim.b.undo_ftplugin = (vim.b.undo_ftplugin or "") .. "|silent! nunmap <buffer> <CR>"
